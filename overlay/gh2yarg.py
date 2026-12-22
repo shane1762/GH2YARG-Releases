@@ -371,7 +371,11 @@ def extract_bank(p,names,out,warnings=None):
         from fsb5 import recover_bank
         if d[:4]!=b'FSB5':from fsb_variants import recover_bank
         try:streams,info=recover_bank(d,names)
-        except ValueError as e:raise ValueError(str(original)+'; expanded audio route: '+str(e)) from e
+        except ValueError as e:
+            from decoder_audio import recover_bank as alternate
+            try:streams,info=alternate(d,names)
+            except (ValueError,OSError,TimeoutError) as fallback:
+                raise ValueError(str(original)+'; expanded audio route: '+str(e)+'; alternate decoder: '+str(fallback)) from fallback
         for name,stream in streams.items():(out/(name+'.'+info.get('extension','mp3'))).write_bytes(stream)
         if warnings is not None:warnings.append(p.name+': '+info['warning'])
         return info

@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from gh2yarg import convert_song, source_metadata, select_chart, chart_companion
-VERSION='2.4'
+VERSION='2.5'
 from process_lock import OutputLock
 from selection import load_plan
 from library_review import write_review
@@ -83,7 +83,8 @@ def verify_existing(folder,fp):
   return all((folder/k).is_file() and sha(folder/k)==v for k,v in expected.items())
  except (OSError,ValueError,KeyError,TypeError):return False
 def title_key(artist,title):
- return tuple(' '.join(str(x).casefold().split()) for x in (artist,title)) if artist and title and artist.casefold()!='unknown' else None
+ from preflight_index import key
+ return key(artist,title)
 def index_titles(root):
  index={}
  for base,dirs,files in os.walk(root,followlinks=False):
@@ -175,7 +176,7 @@ def scan_zip(p):
      out.append({'path':str(p),'member':i.filename,'error':'Found chart PAK without a parent song.ini','code':'MISSING_METADATA'})
    return out or [{'path':str(p),'member':None,'skip':'ZIP contains no song.ini or chart PAK'}]
  except Exception as e:return [{'path':str(p),'member':None,'error':str(e)}]
-def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan_path=None,retry_report=None):
+def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan_path=None,retry_report=None,replace_incomplete=False):
  from recovery import adaptive_workers
  auto_workers=not workers
  workers=adaptive_workers(workers)
@@ -196,7 +197,10 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
  run=Path(tempfile.mkdtemp(prefix=time.strftime('%Y%m%d-%H%M%S')+'-',dir=control))
  status_path=Path(status_path) if status_path else control/'status.json';stop_path=Path(stop_path) if stop_path else run/'stop.request'
  status_path.parent.mkdir(parents=True,exist_ok=True)
- state_lock=threading.Lock(); reservations={}; title_reservations={}; title_index=index_titles(dst) if not scan_only else {}; outputs={}; names=set(); results=[]; active={}; total=0;started=time.monotonic()
+ state_lock=threading.Lock(); reservations={}; title_reservations={}; title_index={}; outputs={}; names=set(); results=[]; active={}; total=0;started=time.monotonic()
+ from preflight_index import Index as PreflightIndex, source_identity, differences, coverage, can_replace, incoming_chart
+ try:preflight=PreflightIndex(dst) if not scan_only else None
+ except Exception:lock.release();raise
  # Fingerprint index retained in each verified output.
  for f in dst.iterdir():
   if not f.is_dir():continue
@@ -220,17 +224,41 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
   names.add(candidate.casefold());return dst/candidate
  def worker(idx,item):
   origin=item.get('origin',item['path']+('::'+item['member'] if item['member'] else ''))
-  name=Path(item['path']).stem;stage='input';fp=None;owner=False;warnings=[];dest=None;key=None;title_owner=False;recovery=None;review_reason=None
+  name=Path(item['path']).stem;stage='input';fp=None;owner=False;warnings=[];dest=None;key=None;title_owner=False;recovery=None;review_reason=None;upgrade_candidate=None;upgrade_profile=None
   start=time.monotonic()
   def setstage(s):
    nonlocal stage
    stage=s
    with state_lock:active[str(idx)]={'song':name,'stage':s}
   def result(status,**extra):return dict(index=idx,source=origin,song=name,status=status,stage=stage,seconds=round(time.monotonic()-start,2),title_key=list(key) if key else None,**({'recovery':recovery} if recovery is not None else {}),**extra)
+  def existing_title():
+   nonlocal upgrade_candidate,upgrade_profile
+   if not preflight or not key:return None
+   matches=preflight.matches(key)
+   upgrade_candidate=upgrade_profile=None
+   if not matches:return None
+   match,pr=matches[0]
+   # A verified complete alternative always wins. Replacement is only for one loose five-lane song.
+   if replace_incomplete and len(matches)==1 and match.is_dir() and str(pr.get('drum_layout','')).startswith('Guitar Hero') and coverage(pr) is not None and len(coverage(pr))<13:
+    upgrade_candidate,upgrade_profile=match,pr;return None
+   comp=differences(pr)
+   if comp['missing_instruments'] or comp['missing_difficulties'] or comp['drum_difference']:
+    incoming=incoming_chart(item)
+    if incoming:
+     comp['incoming_coverage']=incoming['quality']['coverage_slots']
+     a,b=coverage(pr),coverage(incoming)
+     comp['incoming_adds_coverage']=sorted([list(x) for x in b-a]) if a is not None and b is not None else []
+   return result('excluded',reason='Already in library: matching artist and title; conversion skipped',output=str(match),already_in_library=True,existing_comparison=comp,existing_profile=pr)
   try:
    setstage('input')
    if item.get('error'):raise Problem(item.get('code','ARCHIVE_ERROR'),item['error'])
    if item.get('skip'):return result('skipped',reason=item['skip'])
+   if preflight and not plan:
+    ident=source_identity(item)
+    if ident:
+     name=' - '.join(ident);key=title_key(*ident);setstage('duplicate_preflight')
+     prior=existing_title()
+     if prior:return prior
    with tempfile.TemporaryDirectory(prefix='gh2yarg-source-') as t:
     ini=None if item.get('gh_orphan') else Path(item['path'])
     if item['member'] and ini is not None:
@@ -257,9 +285,8 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
      if info is not None and not identity(c):raise Problem('MISSING_METADATA','Missing reliable artist or title metadata')
     except Exception as original:
      if not scan_only:
-      with state_lock:matches=list(title_index.get(key,[]))
-      match=verified_title(matches)
-      if match:return result('excluded',reason='Same artist and song title already present in library',output=str(match))
+      prior=existing_title()
+      if prior:return prior
      setstage('DLC recovery')
      try:recovered=recovery_index.recover(item,ini,Path(t)/'dlc-recovery')
      except RecoveryFailure as e:
@@ -310,7 +337,7 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
       if pending is None:reservations[fp]=threading.Event();owner=True;existing=list(outputs.get(fp,[]));break
      pending.wait()
     for f in existing:
-     if verify_existing(f,fp):return result('duplicate',fingerprint=fp,output=str(f),reason='Identical source and verified output already exist',profile=profile(f))
+     if verify_existing(f,fp):return result('duplicate',fingerprint=fp,output=str(f),reason='Identical source and verified output already exist',already_in_library=True,profile=profile(f))
      warnings.append('Existing output failed integrity verification: '+str(f)+'; move the damaged old folder out of your YARG library after checking the replacement.')
     if key:
      while True:
@@ -318,20 +345,42 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
        pending=title_reservations.get(key)
        if pending is None:title_reservations[key]=threading.Event();title_owner=True;matches=list(title_index.get(key,[]));break
       pending.wait()
-     match=verified_title(matches)
-     if match:return result('excluded',fingerprint=fp,reason='Same artist and song title already present in library',output=str(match))
+     prior=existing_title()
+     if prior:return prior
     needed=max(64*1024**2,int(source_bytes*1.25))
     if shutil.disk_usage(dst).free<needed:
      stop_path.touch();raise Problem('INSUFFICIENT_SPACE',f'Less than {needed//1024**2} MiB free for this song; stopping after active jobs')
     with state_lock:dest=reserve(name,fp)
-    stats,out=convert_song(ini,dst,destination=dest,fingerprint=fp,stage_notify=setstage,hold_dir=run/'held',recover_partial=True,source_recovery=recovery,review_reason=review_reason)
+    if upgrade_candidate is not None:
+     stage_root=run/'replacement-stage';stage_root.mkdir(exist_ok=True);dest=stage_root/dest.name
+    else:stage_root=dst
+    stats,out=convert_song(ini,stage_root,destination=dest,fingerprint=fp,stage_notify=setstage,hold_dir=run/'held',recover_partial=True,source_recovery=recovery,review_reason=review_reason)
     if stats.get('_held'):
      return result('held',fingerprint=fp,held_path=str(out),**stats['_held'])
+    if upgrade_candidate is not None:
+     newprof=profile(out);oldprof=preflight.verify(upgrade_candidate,key)
+     if oldprof is None or not can_replace(oldprof,newprof):
+      shutil.rmtree(out)
+      return result('excluded',reason='Existing version retained: incoming chart is not a verified strict coverage improvement with compatible drums/stems',output=str(upgrade_candidate),already_in_library=True,existing_comparison=differences(upgrade_profile),incoming_coverage=newprof['quality']['coverage_slots'])
+     from library_ops import Vault
+     try:
+      vault=Vault(dst);tx=vault.replace_incomplete(upgrade_candidate,out)
+     except Exception as e:
+      held=run/'held';held.mkdir(exist_ok=True)
+      target=held/(safe_name(name)+'-'+fp[:12]+'.zip')
+      with zipfile.ZipFile(target,'x',compression=zipfile.ZIP_STORED) as z:
+       for f in out.iterdir():z.write(f,f.name)
+      shutil.rmtree(out)
+      return result('held',reason='More complete version found; replacement deferred: '+str(e),held_path=str(target),output=str(upgrade_candidate),existing_comparison=differences(oldprof))
+     shutil.rmtree(out);out=upgrade_candidate;warnings.append('Replaced incomplete song; original retained in maintenance vault: '+tx)
     v=json.loads((out/'validation_report.json').read_text(encoding='utf-8'))
     warnings.extend(v.get('warnings',[]))
+    archived=preflight.stored_archives(key) if key else []
+    if archived:warnings.append('Matching stored archive(s) found; converted playable folder because ZIP/RAR/7z are not assumed playable: '+', '.join(archived))
     with state_lock:
      outputs.setdefault(fp,[]).append(out)
      if key:title_index.setdefault(key,[]).append(out)
+     if preflight:preflight.add(out)
     return result('warning' if warnings else 'converted',fingerprint=fp,output=str(out),warnings=warnings,validation=v.get('source_timing',{}),profile=profile(out),repairs=[w for w in warnings if 'trimmed' in w or 'integrity' in w or 'Repaired' in w],**({'code':'OUTPUT_CORRUPT','action':ERROR_HELP['OUTPUT_CORRUPT']} if any('failed integrity' in w for w in warnings) else {}))
   except Exception as e:
    code=classify(e,stage)
@@ -371,12 +420,12 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
   # A complete version later in the batch wins over a held alternate.
   for r in results:
    if not scan_only and r['status'] in ('held','failed') and r.get('title_key'):
-    match=verified_title(title_index.get(tuple(r['title_key']),[]))
-    if match:r.update(status='excluded',reason='Same artist and song title already in library; source unchanged'+('; review archive retained' if r.get('held_path') else ''),output=str(match))
+    match,pr=preflight.match(tuple(r['title_key']))
+    if match and not replace_incomplete:r.update(status='excluded',reason='Same artist and song title already in library; source unchanged'+('; review archive retained' if r.get('held_path') else ''),output=str(match),already_in_library=True,existing_comparison=differences(pr))
   results.sort(key=lambda r:r['status']=='held')
   # Final JSON is authoritative after reconciliation.
-  groups=duplicate_report(results,dst,run)
-  doc={'version':VERSION,'scan_only':scan_only,'source':str(src),'output':str(dst),'total':total,'completed':len(results),'phase':phase,'counts':dict(Counter(r['status'] for r in results)),'results':results}
+  groups=duplicate_report(results,dst,run,scan_existing=scan_only,existing_profiles=[p for k in {tuple(r['title_key']) for r in results if r.get('title_key')} for _,p in preflight.matches(k)] if preflight else [])
+  doc={'version':VERSION,'scan_only':scan_only,'source':str(src),'output':str(dst),'total':total,'completed':len(results),'phase':phase,'counts':dict(Counter(r['status'] for r in results)),'results':results,'preflight':{'cache_hits':preflight.hits,'cache_misses':preflight.misses,'already_in_library':sum(bool(r.get('already_in_library')) for r in results)} if preflight else {}}
   if retry_targets is not None:doc.update(retry_of=str(Path(retry_report).resolve()),retry_missing=missing_retry)
   atomic_json(run/'report.json',doc)
   write_review(run,doc,groups)
@@ -391,14 +440,15 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
   atomic_json(control/'latest_report.json',{'report':str(run/'report.json'),'csv':str(run/'report.csv'),'phase':phase,'review':str(run/'library.html')})
   return results
  finally:
+  if 'preflight' in locals() and preflight:preflight.close()
   lock.release()
   if 'cache' in locals():cache.cleanup()
 def main():
- p=argparse.ArgumentParser();p.add_argument('source',nargs='?');p.add_argument('output',nargs='?');p.add_argument('--workers',type=int,default=0);p.add_argument('--request');p.add_argument('--scan-only',action='store_true');p.add_argument('--plan');p.add_argument('--retry-report');a=p.parse_args()
+ p=argparse.ArgumentParser();p.add_argument('source',nargs='?');p.add_argument('output',nargs='?');p.add_argument('--workers',type=int,default=0);p.add_argument('--request');p.add_argument('--scan-only',action='store_true');p.add_argument('--plan');p.add_argument('--retry-report');p.add_argument('--replace-incomplete',action='store_true');a=p.parse_args()
  try:
   if a.request:
-   r=json.loads(Path(a.request).read_text(encoding='utf-8-sig'));results=batch(r['source'],r['output'],r.get('workers',0),r.get('status_path'),r.get('stop_path'),r.get('scan_only',False),r.get('plan_path'),r.get('retry_report'))
-  else:results=batch(a.source,a.output,a.workers,scan_only=a.scan_only,plan_path=a.plan,retry_report=a.retry_report)
+   r=json.loads(Path(a.request).read_text(encoding='utf-8-sig'));results=batch(r['source'],r['output'],r.get('workers',0),r.get('status_path'),r.get('stop_path'),r.get('scan_only',False),r.get('plan_path'),r.get('retry_report'),r.get('replace_incomplete',False))
+  else:results=batch(a.source,a.output,a.workers,scan_only=a.scan_only,plan_path=a.plan,retry_report=a.retry_report,replace_incomplete=a.replace_incomplete)
   print(Counter(x['status'] for x in results))
   return 1 if any(x['status']=='failed' for x in results) else 0
  except Exception as e:

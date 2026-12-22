@@ -9,7 +9,7 @@ def role(name,expected):
     found=[n for n in expected if any(stem==a or stem.endswith('_'+a) for a in ROLES[n])]
     return found[0] if len(found)==1 else None
 
-def samples(data):
+def samples(data,require_mpeg=True):
     kind=data[:4]
     if kind not in (b'FSB3',b'FSB4'):raise ValueError('Unsupported FSB bank signature: '+repr(kind))
     start=24 if kind==b'FSB3' else 48
@@ -18,7 +18,7 @@ def samples(data):
     if kind==b'FSB3' and version not in (0x30000,0x30001) or kind==b'FSB4' and version!=0x40000:raise ValueError('Unsupported FSB version')
     minimum=64 if version==0x30000 else 80
     if not 1<=count<=32 or flags&2 or headers<minimum*count or start+headers+size>len(data):raise ValueError('Invalid/unsupported FSB sample table')
-    if flags&0x10:raise ValueError('Non-interleaved FSB variant not supported')
+    if flags&0x10 and require_mpeg:raise ValueError('Non-interleaved FSB variant not supported')
     h=start;p=start+headers;end=p+size;out=[]
     for i in range(count):
         if h+minimum>start+headers:raise ValueError('Truncated FSB sample header')
@@ -27,7 +27,7 @@ def samples(data):
         name=data[h+2:h+32].split(b'\0',1)[0].decode('latin1')
         ns,bytes_=struct.unpack_from('<II',data,h+32)
         mode,rate=struct.unpack_from('<II',data,h+48);channels=struct.unpack_from('<H',data,h+62)[0]
-        if not mode&0x200:raise ValueError('FSB sample is not declared MPEG')
+        if require_mpeg and not mode&0x200:raise ValueError('FSB sample is not declared MPEG')
         if not ns or not bytes_ or p+bytes_>end or not 1<=channels<=16 or rate not in (8000,11025,12000,16000,22050,24000,32000,44100,48000):
             raise ValueError('Invalid FSB sample dimensions')
         out.append((name,ns,rate,channels,mode,data[p:p+bytes_]))

@@ -23,7 +23,7 @@ class UIContracts(unittest.TestCase):
         text=read('Launcher.ps1')
         req=re.search(r'@\{source=\$source.Text.Trim\(\);output=.*?\}\|ConvertTo-Json',text).group()
         keys=set(re.findall(r'(?:@\{|;)(\w+)=',req))
-        self.assertEqual(keys,{'source','output','workers','status_path','stop_path','scan_only','plan_path','retry_report','group','drums','edits','backup'})
+        self.assertEqual(keys,{'source','output','workers','status_path','stop_path','scan_only','plan_path','retry_report','replace_incomplete','group','drums','edits','backup'})
         for name in ('batch_engine.py','organizer.py'):
             self.assertIn(name,text)
             self.assertIn('latest_report.json',read(name))
@@ -66,7 +66,7 @@ class UIContracts(unittest.TestCase):
         for name in ('Launcher.ps1','Monitor.ps1','Maintenance.ps1'):
             self.assertIn("'UI.ps1'",read(name))
         self.assertIn('UI.ps1',read('offline_start.py'))
-        self.assertIn('MonitorApp-v24',read('Monitor.ps1'))
+        self.assertIn('MonitorApp-v25',read('Monitor.ps1'))
 
 if __name__=='__main__':
     unittest.main()

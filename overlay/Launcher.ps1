@@ -1,4 +1,4 @@
-﻿# GH2YARG v2.4 | Unified desktop workspace
+﻿# GH2YARG v2.5 | Unified desktop workspace
 param([string]$InitialPage='Overview')
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -20,7 +20,7 @@ function ConfirmUI($s,$title='Confirm'){return ([Windows.Forms.MessageBox]::Show
 function PickFolderUI($box){$d=New-Object Windows.Forms.FolderBrowserDialog;if(Test-Path -LiteralPath $box.Text -PathType Container){$d.SelectedPath=$box.Text};if($d.ShowDialog() -eq 'OK'){$box.Text=$d.SelectedPath};$d.Dispose()}
 function OpenFolderUI($p){if($p -and (Test-Path -LiteralPath $p -PathType Container)){Start-Process explorer.exe -ArgumentList ('"'+$p+'"')}else{InfoUI 'Choose an existing folder first.'}}
 function OpenFileUI($p,$missing){if($p -and (Test-Path -LiteralPath $p -PathType Leaf)){Start-Process -FilePath $p}else{InfoUI $missing}}
-$form=New-Object Windows.Forms.Form;$form.Icon=New-Object Drawing.Icon((Join-Path $root 'GH2YARG.ico'));$form.Text='GH2YARG 2.4 | Your song library';$form.StartPosition='CenterScreen';$form.Size=New-Object Drawing.Size(1180,790);$form.MinimumSize=New-Object Drawing.Size(820,650);$form.BackColor=$uiBg;$form.Font=New-Object Drawing.Font('Segoe UI',10);$form.AutoScaleMode='Dpi'
+$form=New-Object Windows.Forms.Form;$form.Icon=New-Object Drawing.Icon((Join-Path $root 'GH2YARG.ico'));$form.Text='GH2YARG 2.5 | Your song library';$form.StartPosition='CenterScreen';$form.Size=New-Object Drawing.Size(1180,790);$form.MinimumSize=New-Object Drawing.Size(820,650);$form.BackColor=$uiBg;$form.Font=New-Object Drawing.Font('Segoe UI',10);$form.AutoScaleMode='Dpi'
 $side=New-Object Windows.Forms.Panel;$side.Dock='Left';$side.Width=208;$side.BackColor=$uiNav
 $body=New-Object Windows.Forms.Panel;$body.Dock='Fill';$body.BackColor=$uiBg
 $form.Controls.Add($body);$form.Controls.Add($side)
@@ -33,7 +33,7 @@ foreach($name in $pageNames){
  $b=UIButton $side $name 12 $y 184 36;$b.TextAlign='MiddleLeft';$b.Padding=New-Object Windows.Forms.Padding(10,0,0,0);$b.FlatAppearance.BorderSize=0;$b.ForeColor=$uiWhite;$b.BackColor=$uiNav;$b.Tag=$name;$nav[$name]=$b;$y+=40
  $b.Add_Click({param($sender,$e) ShowPage ([string]$sender.Tag)})
 }
-$navFooter=UILabel $side 'v2.4  |  Offline' 18 690 180 28 10 $false ([Drawing.Color]::LightSteelBlue);$navFooter.Dock='Bottom';$navFooter.Padding=New-Object Windows.Forms.Padding(18,0,0,0)
+$navFooter=UILabel $side 'v2.5  |  Offline' 18 690 180 28 10 $false ([Drawing.Color]::LightSteelBlue);$navFooter.Dock='Bottom';$navFooter.Padding=New-Object Windows.Forms.Padding(18,0,0,0)
 function ShowPage($name){foreach($k in $pages.Keys){$pages[$k].Visible=($k -eq $name);$nav[$k].BackColor=if($k -eq $name){$uiAccent}else{$uiNav}};$pages[$name].BringToFront();$script:currentPage=$name;if($name -eq 'Notifications'){RefreshNotes};if($name -in @('Song browser','Duplicate management','Analytics')){NLEnter}}
 $script:currentPage='Overview'
 # OVERVIEW
@@ -90,7 +90,7 @@ $backImport=UIButton $p 'Import settings' 189 244 165 38
 $report=UIButton $p 'Open report folder' 536 244 170 38;$report.Enabled=$false
 $previous=UIButton $p 'Previous report' 364 244 162 38
 $review=UIButton $p 'Review results' 716 244 180 38;$review.Enabled=$false
-$filter=New-Object Windows.Forms.ComboBox;$filter.DropDownStyle='DropDownList';$filter.SetBounds(24,296,200,30);foreach($x in @('All results','Failed','Warnings','Successful','Duplicates','Skipped / excluded','Held for review')){$null=$filter.Items.Add($x)};$filter.SelectedIndex=0;$p.Controls.Add($filter)
+$filter=New-Object Windows.Forms.ComboBox;$filter.DropDownStyle='DropDownList';$filter.SetBounds(24,296,200,30);foreach($x in @('All results','Failed','Warnings','Successful','Duplicates','Skipped / excluded','Held for review','Already in library')){$null=$filter.Items.Add($x)};$filter.SelectedIndex=0;$p.Controls.Add($filter)
 $null=UILabel $p 'Search:' 241 300 62 25 10 $false $uiMuted
 $search=UIText $p 307 296 392 30 'Search result songs'
 $rowCount=UILabel $p '0 results' 710 299 186 25 10 $false $uiMuted
@@ -101,7 +101,7 @@ $copyDetails=UIButton $p 'Copy details' 243 648 140 38;$copyDetails.Enabled=$fal
 $p.AutoScrollMinSize=New-Object Drawing.Size(920,700)
 # hidden compatibility options; advanced conversion dialog below exposes workers and plan
 $workers=New-Object Windows.Forms.NumericUpDown;$workers.Minimum=0;$workers.Maximum=4;$workers.Value=0
-$script:orgGroup='artist';$script:orgDrums='keep';$script:backupFolder='';$script:orgEdits=@{};$script:planFile='';$script:setupDone=$false;$script:dark=$false
+$script:orgGroup='artist';$script:orgDrums='keep';$script:backupFolder='';$script:orgEdits=@{};$script:planFile='';$script:replaceIncomplete=$false;$script:setupDone=$false;$script:dark=$false
 $script:proc=$null;$script:statusFile=$null;$script:stopFile=$null;$script:reportDir=$null;$script:requestDir=$null;$script:lastSeen=@{};$script:rows=New-Object 'System.Collections.Generic.List[object]';$script:logOffset=0L
 # Native library pages and handlers
 . (Join-Path $root 'NativeLibrary.ps1')
@@ -192,7 +192,7 @@ $options.Add_Click({
     $d.Dispose()
 })
 function ShowConversionOptions {
- $d=New-Object Windows.Forms.Form;$d.Text='Conversion options';$d.Size=New-Object Drawing.Size(590,310);$d.StartPosition='CenterParent';$d.FormBorderStyle='FixedDialog';$d.BackColor=$uiBg;$d.Font=$form.Font;$d.MaximizeBox=$false;$d.MinimizeBox=$false
+ $d=New-Object Windows.Forms.Form;$d.Text='Conversion options';$d.Size=New-Object Drawing.Size(590,382);$d.StartPosition='CenterParent';$d.FormBorderStyle='FixedDialog';$d.BackColor=$uiBg;$d.Font=$form.Font;$d.MaximizeBox=$false;$d.MinimizeBox=$false
  $null=UILabel $d 'Workers (0 = automatic)' 20 20 190 30 11 $true
  $n=New-Object Windows.Forms.NumericUpDown;$n.Minimum=0;$n.Maximum=4;$n.Value=$workers.Value;$n.SetBounds(230,20,75,30);$d.Controls.Add($n)
  $null=UILabel $d '2 is recommended for normal use.' 20 57 520 28 10 $false $uiMuted
@@ -201,8 +201,10 @@ function ShowConversionOptions {
  $pick=UIButton $d 'Browse...' 371 130 90 32;$clear=UIButton $d 'Clear' 470 130 80 32
  $pick.Add_Click({$od=New-Object Windows.Forms.OpenFileDialog;$od.Filter='Conversion plan (*.json)|*.json';if($od.ShowDialog() -eq 'OK'){$plan.Text=$od.FileName};$od.Dispose()}.GetNewClosure())
  $clear.Add_Click({$plan.Text=''}.GetNewClosure())
- $ok=UIButton $d 'Apply settings' 360 205 190 38 $true;$ok.DialogResult='OK';$d.AcceptButton=$ok
- if($d.ShowDialog($form) -eq 'OK'){$workers.Value=$n.Value;$script:planFile=$plan.Text.Trim();UpdateImportMode}
+ $replace=New-Object Windows.Forms.CheckBox;$replace.Text='Replace incomplete versions (verified improvements only)';$replace.SetBounds(20,180,540,30);$replace.Checked=$script:replaceIncomplete;$d.Controls.Add($replace)
+ $null=UILabel $d 'Original songs are backed up for undo; requires YARG closed. Different drum layouts are never replaced automatically.' 20 215 530 48 10 $false $uiMuted
+ $ok=UIButton $d 'Apply settings' 360 272 190 38 $true;$ok.DialogResult='OK';$d.AcceptButton=$ok
+ if($d.ShowDialog($form) -eq 'OK'){$workers.Value=$n.Value;$script:planFile=$plan.Text.Trim();$script:replaceIncomplete=$replace.Checked;UpdateImportMode}
  $d.Dispose()
 }
 function UpdateImportMode {
@@ -213,7 +215,7 @@ function UpdateImportMode {
 }
 function SavePreferences {
  try {
-  $data=@{source=$source.Text;output=$output.Text;mode=$mode.SelectedIndex;workers=[int]$workers.Value;scan_only=[bool]$scan.Checked;group=$script:orgGroup;drums=$script:orgDrums;backup=$script:backupFolder;edits=$script:orgEdits;plan=$script:planFile;setup_done=$script:setupDone;dark=$script:dark;native_library=$script:nlOverride}
+  $data=@{source=$source.Text;output=$output.Text;mode=$mode.SelectedIndex;workers=[int]$workers.Value;scan_only=[bool]$scan.Checked;group=$script:orgGroup;drums=$script:orgDrums;backup=$script:backupFolder;edits=$script:orgEdits;plan=$script:planFile;replace_incomplete=$script:replaceIncomplete;setup_done=$script:setupDone;dark=$script:dark;native_library=$script:nlOverride}
   $temp=$prefPath+'.'+[Guid]::NewGuid().ToString('N')+'.tmp';$data|ConvertTo-Json -Depth 5|Set-Content -LiteralPath $temp -Encoding UTF8
   if(Test-Path -LiteralPath $prefPath){[IO.File]::Replace($temp,$prefPath,$null)}else{[IO.File]::Move($temp,$prefPath)}
  }catch{}
@@ -221,12 +223,13 @@ function SavePreferences {
 function LoadPreferences {
  $c=ReadJsonUI $prefPath;$mc=ReadJsonUI $configPath
  if($c){$script:setupDone=[bool]$c.setup_done;$script:dark=[bool]$c.dark;$script:nlOverride=[string]$c.native_library;$source.Text=[string]$c.source;$output.Text=[string]$c.output;$mode.SelectedIndex=[Math]::Max(0,[Math]::Min(1,[int]$c.mode));if($null -ne $c.workers){$workers.Value=[Math]::Max(0,[Math]::Min(4,[int]$c.workers))};$scan.Checked=[bool]$c.scan_only
-  if($c.group -in @('artist','album','flat')){$script:orgGroup=$c.group};if($c.drums -in @('keep','four','five')){$script:orgDrums=$c.drums};$script:backupFolder=[string]$c.backup;$script:planFile=[string]$c.plan
+  if($c.group -in @('artist','album','flat')){$script:orgGroup=$c.group};if($c.drums -in @('keep','four','five')){$script:orgDrums=$c.drums};$script:backupFolder=[string]$c.backup;$script:planFile=[string]$c.plan;$script:replaceIncomplete=[bool]$c.replace_incomplete
   if($c.edits){foreach($x in $c.edits.PSObject.Properties){$script:orgEdits[$x.Name]=[string]$x.Value}}
  }
  if(!$output.Text -and $mc.output){$output.Text=[string]$mc.output};if($mc.output -or ($c -and $c.output -and $null -eq $c.setup_done)){$script:setupDone=$true}
  if(!$source.Text){$downloads=Join-Path $env:USERPROFILE 'Downloads';if(Test-Path -LiteralPath $downloads){$source.Text=$downloads}}
  UpdateImportMode
+ try{if($output.Text){$ref=ReadJsonUI (Join-Path $output.Text.Trim() '_GH2YARG\latest_report.json');if($ref.report){$old=ReadJsonUI $ref.report;if($old -and !$old.scan_only -and !$old.operation -and $old.version -ne '2.5' -and ([int]$old.counts.failed+[int]$old.counts.held) -gt 0){$retryImport.Text='Retry after update'}}}}catch{}
 }
 function SourceValid($p){return ([IO.Directory]::Exists($p) -or ([IO.File]::Exists($p) -and [IO.Path]::GetExtension($p).ToLowerInvariant() -in @('.zip','.rar','.7z','.sng')))}
 $source.AllowDrop=$true
@@ -332,7 +335,7 @@ function UpdateOverview {
  $available=$h -and (Test-Path -LiteralPath (Join-Path $monitorDir 'health\dashboard.html'))
  $healthDash.Enabled=[bool]($lib -and (Test-Path -LiteralPath $lib -PathType Container));foreach($button in @($homeReview,$healthReview,$healthCsv,$maintDash)){$button.Enabled=[bool]($lib -and (Test-Path -LiteralPath $lib -PathType Container))}
  $maintOpen.Enabled=Test-Path -LiteralPath $configPath
- $upgrading=$false;if($u -and $u.state -in @('checking','waiting')){try{$up=Get-Process -Id ([int]$u.pid) -ErrorAction Stop;$upgrading=$up.Path -like '*\GH2YARG\MonitorApp-v24\runtime\pythonw.exe'}catch{}};if($upgrading){foreach($button in @($autoPause,$autoRetryBtn,$autoExisting,$autoStop)){$button.Enabled=$false};$autoState.Text='Monitor update in progress'}
+ $upgrading=$false;if($u -and $u.state -in @('checking','waiting')){try{$up=Get-Process -Id ([int]$u.pid) -ErrorAction Stop;$upgrading=$up.Path -like '*\GH2YARG\MonitorApp-v25\runtime\pythonw.exe'}catch{}};if($upgrading){foreach($button in @($autoPause,$autoRetryBtn,$autoExisting,$autoStop)){$button.Enabled=$false};$autoState.Text='Monitor update in progress'}
  if($s -and [string]$s.updated -ne $script:autoStamp){
   $sel='';if($autoGrid.SelectedItems.Count){$sel=$autoGrid.SelectedItems[0].Tag.path}
   $autoGrid.BeginUpdate();$autoGrid.Items.Clear()
@@ -352,10 +355,11 @@ function ResetResults {
  $bar.Value=0;$bar.Maximum=100;$filter.SelectedIndex=0;$search.Text='';$detail.Text='';$rowCount.Text='0 results';$counts.Text='';$active.Text=''
 }
 function FriendlyStatus($r){
+ if($r.already_in_library){return 'Already in library'}
  switch([string]$r.status){'converted'{'Converted'} 'organized'{'Organized'} 'repaired'{'Repaired'} 'scanned'{'Scanned'} 'warning'{'Warning'} 'duplicate'{'Duplicate'} 'failed'{'Failed'} 'excluded'{'Excluded'} 'held'{'Held'} 'skipped'{'Skipped'} default{[string]$r.status}}
 }
 function RowMatches($r){
- $ok=switch($filter.SelectedIndex){1 {$r.status -eq 'failed'} 2 {($r.status -eq 'warning' -or [bool]$r.warnings)} 3 {$r.status -in @('converted','organized','repaired','scanned')} 4 {$r.status -eq 'duplicate'} 5 {$r.status -in @('skipped','excluded')} 6 {$r.status -eq 'held'} default {$true}}
+ $ok=switch($filter.SelectedIndex){1 {$r.status -eq 'failed'} 2 {($r.status -eq 'warning' -or [bool]$r.warnings)} 3 {$r.status -in @('converted','organized','repaired','scanned')} 4 {$r.status -eq 'duplicate'} 5 {$r.status -in @('skipped','excluded')} 6 {$r.status -eq 'held'} 7 {[bool]$r.already_in_library} default {$true}}
  if(!$ok){return $false}
  $word=$search.Text.Trim();return (!$word -or ([string]$r.song+' '+[string]$r.reason+' '+[string]$r.source).IndexOf($word,[StringComparison]::OrdinalIgnoreCase) -ge 0)
 }
@@ -402,7 +406,7 @@ $filter.Add_SelectedIndexChanged({RenderResults});$search.Add_TextChanged({Rende
 $grid.Add_SelectedIndexChanged({
  $openSong.Enabled=$false;$copyDetails.Enabled=$false
  if(!$grid.SelectedItems.Count){$detail.Text='';return}
- $r=$grid.SelectedItems[0].Tag;$lines=@(([string]$r.song+' | '+(FriendlyStatus $r)),[string]$r.source)
+ $r=$grid.SelectedItems[0].Tag;$lines=@(([string]$r.song+' | '+(FriendlyStatus $r)),[string]$r.source);if($r.existing_comparison){$lines+=('Existing drum layout: '+$r.existing_comparison.existing_drum_layout);$lines+=('Existing coverage: '+$r.existing_comparison.existing_coverage+' / 13');if($null -ne $r.existing_comparison.incoming_coverage){$lines+=('Incoming chart coverage: '+$r.existing_comparison.incoming_coverage+' / 13')};if($r.existing_comparison.drum_difference){$lines+='Different drum layout; existing version preserved.'}}
  if($r.reason){$lines+=[string]$r.reason}
  if($r.code){$lines+='Error code: '+$r.code}
  if($r.warnings){$lines+=@($r.warnings)}
@@ -448,7 +452,7 @@ $start.Add_Click({
   SavePreferences
   $script:requestDir=Join-Path ([IO.Path]::GetTempPath()) ('GH2YARG-'+[Guid]::NewGuid());[IO.Directory]::CreateDirectory($script:requestDir)|Out-Null
   $script:statusFile=Join-Path $script:requestDir 'status.json';$script:stopFile=Join-Path $script:requestDir 'stop.request';$req=Join-Path $script:requestDir 'request.json'
-  @{source=$source.Text.Trim();output=$output.Text.Trim();workers=[int]$workers.Value;status_path=$script:statusFile;stop_path=$script:stopFile;scan_only=[bool]$scan.Checked;plan_path=$script:planFile;retry_report=$script:retryReport;group=$script:orgGroup;drums=$script:orgDrums;edits=$script:orgEdits;backup=$script:backupFolder}|ConvertTo-Json -Depth 5|Set-Content -LiteralPath $req -Encoding UTF8
+  @{source=$source.Text.Trim();output=$output.Text.Trim();workers=[int]$workers.Value;status_path=$script:statusFile;stop_path=$script:stopFile;scan_only=[bool]$scan.Checked;plan_path=$script:planFile;retry_report=$script:retryReport;replace_incomplete=$script:replaceIncomplete;group=$script:orgGroup;drums=$script:orgDrums;edits=$script:orgEdits;backup=$script:backupFolder}|ConvertTo-Json -Depth 5|Set-Content -LiteralPath $req -Encoding UTF8
   ResetResults
   $engine=if($mode.SelectedIndex -eq 1){'organizer.py'}else{'batch_engine.py'}
   $psi=New-Object Diagnostics.ProcessStartInfo;$psi.FileName=$python;$psi.Arguments='"'+(Join-Path $root $engine)+'" --request "'+$req+'"';$psi.WorkingDirectory=$root;$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true

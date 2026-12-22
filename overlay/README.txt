@@ -1,4 +1,4 @@
-GH2YARG v2.4 | Windows 10/11 x64 | Offline
+GH2YARG v2.5 | Windows 10/11 x64 | Offline
 =========================================
 Double-click the executable. Python and 7-Zip are bundled; standard
 Windows PowerShell and Windows Forms required. No first-run downloads.
@@ -412,3 +412,21 @@ Technical format references (implementation is standalone):
 https://github.com/vgmstream/vgmstream/blob/master/src/meta/fsb.c
 https://github.com/AddyMills/Addys-Guitar-Hero-Toolkit/blob/main/pak_extract/pak_definitions.py
 https://github.com/AddyMills/Addys-Guitar-Hero-Toolkit/blob/main/pak_extract/PAKExtract.py
+
+v2.5: Faster repeated imports and best-version recommendations
+- Existing, validated song folders are detected before chart/audio conversion.
+  Early checks compare title/artist and chart coverage, and are invalidated when
+  the existing files change. Stored archives are not assumed to be playable.
+- Optional improvement replacement retains the previous song in the Vault.
+  Unsafe, ambiguous, different-layout, or incomplete improvements stay for review.
+- Duplicate management: choose a drum preference and Apply best to all.
+  Verified recommendations are confirmed together; alternatives are archived,
+  not permanently deleted. Equal-ranked non-identical versions and unverified
+  alternatives are skipped. Source scan choices only affect future conversions.
+- Extra FSB audio codecs use the bundled official vgmstream r2168 CLI; no
+  first-launch download. Unsupported arrangements are reported, not guessed.
+  The upstream binary, dependencies and license notices are provided unchanged
+  in tools/vgmstream. Source and upstream notices:
+  https://github.com/vgmstream/vgmstream/tree/r2168
+  https://github.com/vgmstream/vgmstream/releases/tag/r2168
+  FFmpeg sources: https://ffmpeg.org/download.html

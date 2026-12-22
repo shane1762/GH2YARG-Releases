@@ -20,6 +20,11 @@ jobs:
       - name: Unit and regression tests
         run: |
           python3 payload/offline_start.py --self-check
+          curl --proto '=https' --tlsv1.2 --fail --location --retry 3 --output verify-decoder.zip https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-linux.zip
+          echo '2dfdfddda68e0e36e62f20dc050a4e45f4bc3318c7efeadf8a063df646d57c84  verify-decoder.zip' | sha256sum -c -
+          unzip -q verify-decoder.zip -d verify-decoder
+          chmod +x verify-decoder/vgmstream-cli
+          export GH2YARG_TEST_VGMSTREAM="$PWD/verify-decoder/vgmstream-cli"
           cd payload
           python3 -m unittest discover -p 'test_*.py'
   windows-smoke:
@@ -35,6 +40,11 @@ jobs:
         run: |
           & ./payload/runtime/python.exe ./payload/offline_start.py --self-check
           if ($LASTEXITCODE -ne 0) { throw 'Bundled runtime failed' }
+          Push-Location payload
+          try {
+            & ./runtime/python.exe -m unittest test_v25.V25.test_real_vgmstream_ima
+            if ($LASTEXITCODE -ne 0) { throw 'Bundled decoder failed' }
+          } finally { Pop-Location }
           foreach ($file in Get-ChildItem ./payload -Filter *.ps1) {
             $tokens=$null; $errors=$null
             [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)

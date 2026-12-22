@@ -3,7 +3,7 @@ import io, struct, wave
 from fsb_variants import role, demux
 from audio_formats import inspect_mp3
 RATES=(4000,8000,11000,11025,16000,22050,24000,32000,44100,48000,96000)
-def parse(b):
+def parse(b,allow_decoder_metadata=False):
     if len(b)<60 or b[:4]!=b'FSB5':raise ValueError('Invalid FSB5 header')
     version,count,hs,ns,ds,codec=struct.unpack_from('<6I',b,4)
     start={0:64,1:60}.get(version)
@@ -26,7 +26,7 @@ def parse(b):
             if typ==1 and length==1:ch=b[p]
             elif typ==2 and length==4:rate=struct.unpack_from('<I',b,p)[0]
             elif typ==3 and length==8:pass # authored loop, not used in full song playback
-            else:raise ValueError(f'Unsupported FSB5 metadata type {typ}')
+            elif not allow_decoder_metadata or typ in (1,2,3):raise ValueError(f'Unsupported FSB5 metadata type {typ}')
             p+=length
         if not frames or not 1<=ch<=16 or not 4000<=rate<=192000 or offset>=ds or (entries and offset<=entries[-1][0]):raise ValueError('Invalid FSB5 sample dimensions')
         entries.append((offset,frames,rate,ch))

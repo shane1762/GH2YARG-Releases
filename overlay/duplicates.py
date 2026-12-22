@@ -84,7 +84,7 @@ def compare(a,b):
         for key,label,threshold in [('duration_seconds','duration',.1),('leading_silence_ms','leading silence',50),('trailing_silence_ms','trailing silence',50),('peak_dbfs','peak dBFS',1),('rms_dbfs','RMS dBFS',1),('near_full_scale_sample_pct','near-full-scale sample %',.01)]:
             if isinstance(x.get(key),(int,float)) and isinstance(y.get(key),(int,float)) and abs(x[key]-y[key])>=threshold:d.append(f"{stem} {label}: {x[key]} vs {y[key]}")
     return d
-def report(results,dst,run,scan_existing=True):
+def report(results,dst,run,scan_existing=True,existing_profiles=()):
     groups={}
     seen=set()
     for r in results:
@@ -92,6 +92,9 @@ def report(results,dst,run,scan_existing=True):
         if p:
             groups.setdefault(p['key'],[]).append({'source':r['source'],'status':r['status'],'fingerprint':r.get('fingerprint'),**p})
             seen.add(p.get('folder'))
+    for p in existing_profiles:
+        if p.get('folder') not in seen:
+            groups.setdefault(p['key'],[]).append({'source':p['folder'],'status':'existing',**p});seen.add(p['folder'])
     for f in (sorted({p.parent for p in dst.rglob('song.ini') if '_GH2YARG' not in p.relative_to(dst).parts and not p.is_symlink()}) if scan_existing else []):
         if f.is_dir() and str(f) not in seen and (f/'song.ini').is_file():
             try:p=profile(f);groups.setdefault(p['key'],[]).append({'source':str(f),'status':'existing',**p})
