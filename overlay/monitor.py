@@ -3,16 +3,17 @@ from __future__ import annotations
 import argparse, configparser, hashlib, json, os, shutil, sqlite3, stat, tempfile, time, traceback
 from pathlib import Path
 from collections import Counter
-from archive_scan import ARCHIVES, discover, extract_members, safe_path
+from archive_scan import ARCHIVES, discover, extract_members, safe_path, gh_asset_kind, orphan_root
 from batch_engine import atomic_json,source_info,title_key,index_titles,verified_title
 from gh2yarg import convert_song, source_metadata
+from dlc_recovery import Index as RecoveryIndex, RecoveryFailure, identity
 from organizer import run as organize, content_hashes, ancillary_hashes
 from song_audit import metadata
 from process_lock import ProcessLock,BusyError
 from health import Health
 from recovery import policy
 from yarg_refresh import prepare as prepare_refresh, running as yarg_running
-VERSION='2.1'
+VERSION='2.2'
 PARTIAL=('.part','.crdownload','.download','.tmp','.partial','.aria2','.opdownload','.!qb')
 CORE_MARKERS={'song.ini','notes.mid','notes.chart','gh2yarg_manifest.json','gh2yarg_organized.json'}
 class Changed(RuntimeError):pass
@@ -54,6 +55,12 @@ def candidates(root,dst,state_dir,extra=(),onerror=None):
             if key not in seen:seen.add(key);yield folder,'folder'
             # A song root owns its content; do not separately import embedded files.
             dirs[:]=[];continue
+        if any(gh_asset_kind(n) in ('chart','bank') for n in files):
+            package=orphan_root(folder/next(n for n in files if gh_asset_kind(n) in ('chart','bank')))
+            if not package.is_relative_to(root):package=folder
+            if not excluded(package,dst,state_dir,extra) and not dst.is_relative_to(package) and not state_dir.is_relative_to(package) and not any(x.is_relative_to(package) for x in extra):
+                key=canon(package)
+                if key not in seen:seen.add(key);yield package,'folder'
         for n in sorted(files):
             p=folder/n
             if p.suffix.lower() in ARCHIVES and not transient(n) and not excluded(p,dst,state_dir,extra):
@@ -121,7 +128,7 @@ def import_item(path,kind,signature,settings,stop=lambda:False,library_index=Non
     with tempfile.TemporaryDirectory(prefix='gh2yarg-monitor-import-') as t:
         tmp=Path(t);snap=tmp/path.name;copy_snapshot(path,kind,snap,signature)
         cache=tmp/'archives';cache.mkdir()
-        items=discover(snap,dest,cache,native_orphans=True)
+        items=discover(snap,dest,cache,native_orphans=True,gh_recovery=True);recovery_index=RecoveryIndex(items)
         for num,item in enumerate(items):
             if stop():return {'results':results,'interrupted':True}
             source=str(path)
@@ -135,29 +142,45 @@ def import_item(path,kind,signature,settings,stop=lambda:False,library_index=Non
             try:
                 with tempfile.TemporaryDirectory(prefix='item-',dir=tmp) as w:
                     work=Path(w)
-                    if item['member']:
+                    recovery=None;review_reason=None;info=None
+                    if item.get('gh_orphan'):folder=work
+                    elif item['member']:
                         extract_members(Path(item['path']),item['members'],work);folder=work.joinpath(*safe_path(item['member']).parts).parent
                     else:folder=Path(item['path']).parent
-                    ini=folder/'song.ini';gh=False
+                    ini=folder/'song.ini';gh=bool(item.get('gh_orphan'));c=None
                     if ini.is_file():
                         try:c,_=source_metadata(ini);gh=c.has_section('SongInfo')
-                        except Exception:pass # native organizer diagnoses malformed metadata
+                        except Exception:gh=any(gh_asset_kind(a['name']) in ('chart','bank') for a in item.get('gh_assets',[]))
                     route='SNG' if item.get('container')=='SNG' else 'native'
                     if gh:
+                        if c is not None and identity(c):
+                            sec=c['SongInfo'];key=title_key(sec.get('artist'),sec.get('title'))
+                            prior=verified_title(index_titles(dest).get(key,[]))
+                            if prior:
+                                results.append({'source':source,'song':sec.get('artist')+' - '+sec.get('title'),'status':'excluded','output':str(prior),'reason':'Same artist and song title already present in library','route':'GHWTDE'});continue
+                        try:
+                            if c is None:raise ValueError('Missing or unreadable song.ini')
+                            info=source_info(ini)
+                            if not identity(c):raise ValueError('Missing reliable artist or title metadata')
+                        except Exception:
+                            recovered=recovery_index.recover(item,ini if ini.is_file() else None,work/'recovery')
+                            if not recovered:raise
+                            ini,recovery,review_reason=recovered;c,_=source_metadata(ini);info=source_info(ini)
                         sec=c['SongInfo'];key=title_key(sec.get('artist'),sec.get('title'))
                         prior=verified_title(index_titles(dest).get(key,[]))
                         if prior:
                             results.append({'source':source,'song':sec.get('artist','Unknown')+' - '+sec.get('title','Unknown'),'status':'excluded','output':str(prior),'reason':'Same artist and song title already present in library','route':'GHWTDE'});continue
-                        name,fp,_=source_info(ini);native=work/'converted';native.mkdir()
-                        stats,folder=convert_song(ini,native,destination=native/'song',fingerprint=fp,hold_dir=dest/'_GH2YARG'/'held-monitor',recover_partial=True)
+                        name,fp,_=info;native=work/'converted';native.mkdir()
+                        stats,folder=convert_song(ini,native,destination=native/'song',fingerprint=fp,hold_dir=dest/'_GH2YARG'/'held-monitor',recover_partial=True,source_recovery=recovery,review_reason=review_reason)
                         if stats.get('_held'):
-                            results.append({'source':source,'song':name,'status':'held','held_path':str(folder),'route':'GHWTDE',**stats['_held']});continue
+                            results.append({'source':source,'song':name,'status':'held','held_path':str(folder),'route':'GHWTDE','recovery':recovery,**stats['_held']});continue
                         route='GHWTDE'
                     rows=organize(folder,dest,group=settings['group'],drums=settings['drums'],backup=settings.get('backup') or None,origin_override=source,library_index=library_index,exclude_title=gh)
                     if not rows:raise ValueError('No song found in selected candidate')
                     for r in rows:
-                        results.append({'source':source,'song':r.get('song'),'status':r['status'],'output':r.get('output'),'reason':r.get('reason'),'warnings':r.get('warnings',[]),'repairs':r.get('repairs',[]),'route':route,'drums':r.get('drums',{})})
+                        results.append({'source':source,'song':r.get('song'),'status':r['status'],'output':r.get('output'),'reason':r.get('reason'),'warnings':r.get('warnings',[]),'repairs':r.get('repairs',[]),'route':route,'drums':r.get('drums',{}),'recovery':recovery})
             except BusyError:raise
+            except RecoveryFailure as e:results.append({'source':source,'status':'failed','reason':str(e),'code':e.code,'recovery':e.details})
             except Exception as e:results.append({'source':source,'status':'failed','reason':str(e),'traceback':traceback.format_exc()})
     return {'results':results,'interrupted':False}
 class Monitor:

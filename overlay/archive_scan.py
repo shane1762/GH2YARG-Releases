@@ -1,5 +1,5 @@
 """Recursive ZIP/RAR/7z discovery; extract only active song subtrees."""
-import os, shutil, subprocess, tempfile, zipfile
+import os, re, shutil, subprocess, tempfile, zipfile
 from pathlib import Path, PurePosixPath
 ARCHIVES={'.zip','.rar','.7z','.sng'}
 LIMIT=2*1024**3
@@ -51,23 +51,57 @@ def extract_members(a,rows,dst):
     for row in rows:
         p=dst.joinpath(*safe_path(row['path']).parts)
         if not p.is_file() or p.stat().st_size!=row['size']:raise ValueError('Extracted member missing or wrong size: '+row['path'])
-def discover(src,dst,cache,native_orphans=False):
+def gh_asset_kind(name):
+    n=name.lower()
+    if n=='song.ini':return 'metadata'
+    if n in ('song.ini.bak','song.ini.backup','song.ini.old','song.ini.orig','song.ini.disabled','song.ini.txt','song.ini~'):return 'backup'
+    n=re.sub(r'\.(?:bak|backup|old|orig|disabled)$','',n)
+    if re.fullmatch(r'.+_song\.pak(?:\.xen)?',n):return 'chart'
+    if re.fullmatch(r'.+_[123]\.fsb(?:\.xen)?',n):return 'bank'
+    return None
+def orphan_root(p):
+    for parent in p.parents:
+        if parent.name.casefold()=='content':return parent.parent
+    return p.parent.parent if p.parent.name.casefold()=='music' else p.parent
+def recovery_groups(paths,parents):
+    """Assign assets to nearest song.ini or physical Content package, never another song subtree."""
+    groups={}
+    for row,p in paths:
+        if not gh_asset_kind(p.name):continue
+        root=next((parent for parent in p.parents if parent in parents),None)
+        if root is None:root=orphan_root(p)
+        groups.setdefault(root,[]).append((row,p))
+    return groups
+def discover(src,dst,cache,native_orphans=False,gh_recovery=False):
     items=[]
     def walk(root):
-        loose=[];paks=[];archives=[];native=[]
+        loose=[];paks=[];archives=[];native=[];assets=[]
         for folder,dirs,files in os.walk(root):
             p=Path(folder);dirs[:]=sorted(d for d in dirs if not (p/d).resolve().is_relative_to(dst) and not (p/d).is_symlink() and not d.startswith('.gh2yarg-') and d!='_GH2YARG')
             for f in sorted(files):
                 a=p/f
-                if a.is_symlink():continue
+                try:
+                    if a.is_symlink() or getattr(a.lstat(),'st_file_attributes',0)&1024:continue
+                except OSError:continue
+                if gh_recovery and gh_asset_kind(f):assets.append((None,a))
                 if f.lower()=='song.ini':loose.append(a)
                 elif f.lower().endswith(('_song.pak.xen','_song.pak')):paks.append(a)
                 elif native_orphans and f.lower() in ('notes.mid','notes.chart','gh2yarg_organized.json','gh2yarg_manifest.json'):native.append(a)
                 elif a.suffix.lower() in ARCHIVES:archives.append(a)
-        for a in loose:items.append({'path':str(a),'member':None,'origin':str(a)})
         parents={a.parent for a in loose}
-        for a in paks:
-            if not any(p in parents for p in a.parents):items.append({'path':str(a),'member':None,'error':'Found chart PAK without parent song.ini','code':'MISSING_METADATA'})
+        groups=recovery_groups(assets,parents) if gh_recovery else {}
+        for a in loose:
+            item={'path':str(a),'member':None,'origin':str(a)}
+            if gh_recovery:item['gh_assets']=[{'path':str(p),'name':p.name,'origin':str(p)} for _,p in groups.get(a.parent,[])]
+            items.append(item)
+        if gh_recovery:
+            for root,rows in groups.items():
+                if root in parents or not any(gh_asset_kind(p.name) in ('chart','bank') for _,p in rows):continue
+                anchor=next((p for _,p in rows if gh_asset_kind(p.name)=='chart'),rows[0][1])
+                items.append({'path':str(anchor),'member':None,'origin':str(anchor),'gh_orphan':True,'gh_assets':[{'path':str(p),'name':p.name,'origin':str(p)} for _,p in rows]})
+        else:
+            for a in paks:
+                if not any(p in parents for p in a.parents):items.append({'path':str(a),'member':None,'error':'Found chart PAK without parent song.ini','code':'MISSING_METADATA'})
         if native_orphans:
             for parent in sorted({p.parent for p in native}-parents):
                 items.append({'path':str(parent/'song.ini'),'member':None,'origin':str(parent/'song.ini'),'missing_ini':True})
@@ -83,6 +117,14 @@ def discover(src,dst,cache,native_orphans=False):
             rows=index(a)
             paths=[(r,PurePosixPath(r['path'])) for r in rows]
             parents={p.parent for r,p in paths if p.name.lower()=='song.ini'}
+            groups=recovery_groups(paths,parents) if gh_recovery else {}
+            def descriptors(rows):
+                return [{'path':str(a),'row':r,'name':p.name,'origin':origin+'::'+r['path']} for r,p in rows]
+            if gh_recovery:
+                for root,owned in groups.items():
+                    if root in parents or not any(gh_asset_kind(p.name) in ('chart','bank') for _,p in owned):continue
+                    r,p=next(((r,p) for r,p in owned if gh_asset_kind(p.name)=='chart'),owned[0])
+                    items.append({'path':str(a),'member':r['path'],'origin':origin+'::'+r['path'],'gh_orphan':True,'gh_assets':descriptors(owned)})
             if native_orphans:
                 for parent in sorted({p.parent for r,p in paths if p.name.lower() in ('notes.mid','notes.chart','gh2yarg_organized.json','gh2yarg_manifest.json')}-parents):
                     owns=[x for x,q in paths if q.is_relative_to(parent) and q.suffix.lower() not in ARCHIVES]
@@ -91,8 +133,10 @@ def discover(src,dst,cache,native_orphans=False):
             for r,p in paths:
                 if p.name.lower()=='song.ini':
                     own=[x for x,q in paths if q.is_relative_to(p.parent) and q.suffix.lower() not in ARCHIVES and not any(other!=p.parent and other.is_relative_to(p.parent) and q.is_relative_to(other) for other in parents)]
-                    items.append({'path':str(a),'member':r['path'],'origin':origin+'::'+r['path'],'members':own})
-                elif p.name.lower().endswith(('_song.pak.xen','_song.pak')) and not any(x in parents for x in p.parents):
+                    item={'path':str(a),'member':r['path'],'origin':origin+'::'+r['path'],'members':own}
+                    if gh_recovery:item['gh_assets']=descriptors(groups.get(p.parent,[]))
+                    items.append(item)
+                elif not gh_recovery and p.name.lower().endswith(('_song.pak.xen','_song.pak')) and not any(x in parents for x in p.parents):
                     items.append({'path':str(a),'member':None,'origin':origin+'::'+r['path'],'error':'Found chart PAK without parent song.ini','code':'MISSING_METADATA'})
                 elif p.suffix.lower() in ARCHIVES:
                     root=Path(tempfile.mkdtemp(dir=cache));extract_members(a,[r],root);scan(root.joinpath(*p.parts),origin+'::'+r['path'],depth+1)

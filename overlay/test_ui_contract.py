@@ -66,7 +66,7 @@ class UIContracts(unittest.TestCase):
         for name in ('Launcher.ps1','Monitor.ps1','Maintenance.ps1'):
             self.assertIn("'UI.ps1'",read(name))
         self.assertIn('UI.ps1',read('offline_start.py'))
-        self.assertIn('MonitorApp-v21',read('Monitor.ps1'))
+        self.assertIn('MonitorApp-v22',read('Monitor.ps1'))
 
 if __name__=='__main__':
     unittest.main()

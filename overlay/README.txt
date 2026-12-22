@@ -376,3 +376,14 @@ results > Held for review and Open report folder; monitor archives are in
 _GH2YARG/held-monitor. Previously published songs are not modified. Incomplete
 source files still need original metadata/audio/chart files. No notes or
 lyrics are invented. Existing native organizer behavior is unchanged.
+
+Version 2.2: missing DLC package recovery. The selected import tree and its
+archives are indexed by filename/checksum. Missing chart/audio can be recovered
+from a local backup or another package sharing a byte-identical media file with
+no conflicting overlapping media. An internally verified QB is required for
+recovered charts. Metadata comes from a valid local INI backup or independently
+matched donor; unidentified but complete media is held for review. Conflicting
+files and genuinely unavailable files remain unresolved. Source files are never
+changed. Import results / report.json lists missing slots, source paths, hashes,
+repairs and rejected donor reasons. Automatic monitor recovers within each
+stable folder/archive snapshot; use a batch import for cross-package recovery.

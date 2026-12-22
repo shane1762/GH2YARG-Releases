@@ -4,19 +4,20 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from gh2yarg import convert_song, source_metadata, select_chart
-VERSION='2.1'
+VERSION='2.2'
 from process_lock import OutputLock
 from selection import load_plan
 from library_review import write_review
 from quality import partial_gh_profile
 from archive_scan import ARCHIVES, discover as discover_archives, extract_members, safe_path
 from duplicates import profile, report as duplicate_report
+from dlc_recovery import Index as RecoveryIndex, RecoveryFailure, identity
 CONTROL='_GH2YARG'
 ERROR_HELP={
  'INPUT_INI':'Check the source song.ini; a GHWTDE [SongInfo] section and checksum are required.',
- 'MISSING_METADATA':'Restore the song.ini next to the Content folder; cannot reliably identify the song without it.',
- 'MISSING_CHART':'Restore the original *_song.pak.xen file in the song folder.',
- 'MISSING_AUDIO':'Restore the three matching *_1/2/3.fsb.xen banks.',
+ 'MISSING_METADATA':'Check DLC recovery details. Restore the original song.ini or a matching backup; unidentified complete media is held for review.',
+ 'MISSING_CHART':'Check DLC recovery details; restore the original matching *_song.pak.xen if no verified donor exists.',
+ 'MISSING_AUDIO':'Check DLC recovery details; restore the listed original matching audio banks if no verified donor exists.',
  'ARCHIVE_ERROR':'Check that the ZIP/RAR/7z opens and is complete. Re-extract or obtain a fresh copy.',
  'UNSUPPORTED_CHART':'Keep the original package; send the error report and a sample for format support.',
  'UNSUPPORTED_AUDIO':'Keep the original audio banks; send the error report and sample for format support.',
@@ -209,20 +210,20 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
   names.add(candidate.casefold());return dst/candidate
  def worker(idx,item):
   origin=item.get('origin',item['path']+('::'+item['member'] if item['member'] else ''))
-  name=Path(item['path']).stem;stage='input';fp=None;owner=False;warnings=[];dest=None;key=None;title_owner=False
+  name=Path(item['path']).stem;stage='input';fp=None;owner=False;warnings=[];dest=None;key=None;title_owner=False;recovery=None;review_reason=None
   start=time.monotonic()
   def setstage(s):
    nonlocal stage
    stage=s
    with state_lock:active[str(idx)]={'song':name,'stage':s}
-  def result(status,**extra):return dict(index=idx,source=origin,song=name,status=status,stage=stage,seconds=round(time.monotonic()-start,2),title_key=list(key) if key else None,**extra)
+  def result(status,**extra):return dict(index=idx,source=origin,song=name,status=status,stage=stage,seconds=round(time.monotonic()-start,2),title_key=list(key) if key else None,**({'recovery':recovery} if recovery is not None else {}),**extra)
   try:
    setstage('input')
    if item.get('error'):raise Problem(item.get('code','ARCHIVE_ERROR'),item['error'])
    if item.get('skip'):return result('skipped',reason=item['skip'])
    with tempfile.TemporaryDirectory(prefix='gh2yarg-source-') as t:
-    ini=Path(item['path'])
-    if item['member']:
+    ini=None if item.get('gh_orphan') else Path(item['path'])
+    if item['member'] and ini is not None:
      setstage('archive');extract_members(ini,item['members'],Path(t));ini=Path(t).joinpath(*safe_path(item['member']).parts)
     setstage('preflight')
     def scan_failure(e):
@@ -234,18 +235,34 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
      except Exception:pass
      return result('failed',code=code,reason=str(e),action=ERROR_HELP.get(code,ERROR_HELP['UNEXPECTED']),traceback=traceback.format_exc(),fingerprint=fp,**extra)
     try:
+     if ini is None:raise ValueError('Missing song.ini')
      c,_=source_metadata(ini)
      if c.has_section('SongInfo'):
       sec=c['SongInfo'];name=sec.get('artist','Unknown')+' - '+sec.get('title',ini.parent.name)
       key=title_key(sec.get('artist'),sec.get('title'))
     except Exception:pass
-    try:info=source_info(ini)
-    except Exception as e:
-     if scan_only:return scan_failure(e)
-     with state_lock:matches=list(title_index.get(key,[]))
-     match=verified_title(matches)
-     if match:return result('excluded',reason='Same artist and song title already present in library',output=str(match))
-     raise
+    try:
+     if ini is None:raise Problem('MISSING_METADATA','Found GH media without a parent song.ini')
+     info=source_info(ini)
+     if info is not None and not identity(c):raise Problem('MISSING_METADATA','Missing reliable artist or title metadata')
+    except Exception as original:
+     if not scan_only:
+      with state_lock:matches=list(title_index.get(key,[]))
+      match=verified_title(matches)
+      if match:return result('excluded',reason='Same artist and song title already present in library',output=str(match))
+     setstage('DLC recovery')
+     try:recovered=recovery_index.recover(item,ini,Path(t)/'dlc-recovery')
+     except RecoveryFailure as e:
+      recovery=e.details
+      raise Problem(classify(original,'preflight'),str(original)+'; '+str(e)) from e
+     if not recovered:
+      if scan_only:return scan_failure(original)
+      raise
+     ini,recovery,review_reason=recovered
+     c,_=source_metadata(ini);sec=c['SongInfo']
+     name=sec.get('artist','Unknown')+' - '+sec.get('title',ini.parent.name)
+     key=title_key(sec.get('artist'),sec.get('title'))
+     info=source_info(ini)
     if info is None:
      try:
       native=profile(ini.parent);native['folder']=origin.rsplit('::',1)[0] if '::' in origin else str(ini.parent)
@@ -257,8 +274,11 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
      # Use the same validator in a disposable scratch folder. No playable output
      # is published and the source/output song libraries remain untouched.
      with tempfile.TemporaryDirectory(prefix='gh2yarg-inspect-') as scratch:
-      try:stats,out=convert_song(ini,Path(scratch),fingerprint=fp,stage_notify=setstage)
+      try:stats,out=convert_song(ini,Path(scratch),fingerprint=fp,stage_notify=setstage,hold_dir=Path(scratch)/'held' if recovery else None,recover_partial=bool(recovery),source_recovery=recovery,review_reason=review_reason)
       except Exception as e:return scan_failure(e)
+      if stats.get('_held'):
+       p=stats['_held']['profile'];p['folder']=origin;p['inspection']='validated scratch conversion; requires review'
+       return result('scanned',fingerprint=fp,profile=p,warnings=stats['_held']['warnings'],reason=stats['_held']['reason'],validation=stats['_held']['validation'])
       v=json.loads((out/'validation_report.json').read_text(encoding='utf-8'))
       p=profile(out);p['folder']=origin;p['inspection']='validated scratch conversion; no persistent song'
       return result('scanned',fingerprint=fp,profile=p,warnings=v.get('warnings',[]),validation=v.get('source_timing',{}),reason='Inspection only; no song published')
@@ -294,7 +314,7 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
     if shutil.disk_usage(dst).free<needed:
      stop_path.touch();raise Problem('INSUFFICIENT_SPACE',f'Less than {needed//1024**2} MiB free for this song; stopping after active jobs')
     with state_lock:dest=reserve(name,fp)
-    stats,out=convert_song(ini,dst,destination=dest,fingerprint=fp,stage_notify=setstage,hold_dir=run/'held',recover_partial=True)
+    stats,out=convert_song(ini,dst,destination=dest,fingerprint=fp,stage_notify=setstage,hold_dir=run/'held',recover_partial=True,source_recovery=recovery,review_reason=review_reason)
     if stats.get('_held'):
      return result('held',fingerprint=fp,held_path=str(out),**stats['_held'])
     v=json.loads((out/'validation_report.json').read_text(encoding='utf-8'))
@@ -312,7 +332,7 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
     if title_owner:title_reservations.pop(key).set()
     active.pop(str(idx),None)
  try:
-  cache=tempfile.TemporaryDirectory(prefix='gh2yarg-archives-');status('scanning');items=discover_archives(src,dst,cache.name)
+  cache=tempfile.TemporaryDirectory(prefix='gh2yarg-archives-');status('scanning');items=discover_archives(src,dst,cache.name,gh_recovery=True);recovery_index=RecoveryIndex(items)
   available={i.get('origin',i['path']) for i in items}
   preferred_events={v['preferred']['source']:threading.Event() for v in plan.values() if v['preferred']['source'] in available}
   items.sort(key=lambda i:0 if i.get('origin',i['path']) in preferred_events else 1)
@@ -346,11 +366,11 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
   write_review(run,doc,groups)
   status(phase)
   with (run/'report.csv').open('w',encoding='utf-8-sig',newline='') as f:
-   fields=['index','song','status','code','stage','reason','action','source','output','held_path','seconds','warnings','coverage','missing_instruments','missing_difficulties','quality_issues']
+   fields=['index','song','status','code','stage','reason','action','source','output','held_path','seconds','warnings','coverage','missing_instruments','missing_difficulties','quality_issues','recovery_missing','recovery_repairs']
    w=csv.DictWriter(f,fields,extrasaction='ignore');w.writeheader()
    for r in results:
     q=r.get('profile',{}).get('quality',{})
-    row={**r,'warnings':' | '.join(r.get('warnings',[])),'coverage':q.get('coverage_slots'),'missing_instruments':', '.join(q.get('missing_instruments',[])+q.get('empty_instruments',[])),'missing_difficulties':', '.join(q.get('missing_difficulties',[])),'quality_issues':' | '.join(q.get('technical_issues',[]))}
+    row={**r,'warnings':' | '.join(r.get('warnings',[])),'coverage':q.get('coverage_slots'),'missing_instruments':', '.join(q.get('missing_instruments',[])+q.get('empty_instruments',[])),'missing_difficulties':', '.join(q.get('missing_difficulties',[])),'quality_issues':' | '.join(q.get('technical_issues',[])),'recovery_missing':', '.join(r.get('recovery',{}).get('missing',[])),'recovery_repairs':' | '.join(r.get('recovery',{}).get('repairs',[]))}
     w.writerow({k:(chr(39)+v if isinstance(v,str) and v.startswith(('=','+','-','@','\t','\r')) else v) for k,v in row.items()})
   atomic_json(control/'latest_report.json',{'report':str(run/'report.json'),'csv':str(run/'report.csv'),'phase':phase,'review':str(run/'library.html')})
   return results

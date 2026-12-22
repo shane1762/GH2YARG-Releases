@@ -310,7 +310,8 @@ def source_metadata(ini):
                 repairs.append(f'Repaired checksum {key or "(missing)"} -> {candidate} from unique complete bank set and readable chart')
     return cfg,repairs
 
-def convert_song(ini,out_root,*,destination=None,fingerprint=None,stage_notify=None,hold_dir=None,recover_partial=False):
+def convert_song(ini,out_root,*,destination=None,fingerprint=None,stage_notify=None,hold_dir=None,recover_partial=False,source_recovery=None,review_reason=None):
+    if review_reason and hold_dir is None:raise ValueError('Unidentified source must be held for review')
     cfg,metadata_repairs=source_metadata(ini)
     if not cfg.has_section('SongInfo'):raise ValueError('Not a GHWTDE song.ini')
     s=cfg['SongInfo'];checksum=s.get('checksum','').lower()
@@ -327,6 +328,10 @@ def convert_song(ini,out_root,*,destination=None,fingerprint=None,stage_notify=N
         stats=convert_chart(q,stage/'notes.mid',recover_partial=recover_partial)
         if stage_notify:stage_notify('audio')
         audio={}; warnings=list(metadata_repairs)+stats.pop('chart_warnings',[])
+        if source_recovery:
+            stats['source_recovery']=source_recovery
+            warnings.extend(source_recovery.get('repairs',[]))
+        if review_reason:stats.setdefault('review_reasons',[]).append(review_reason)
         if len(paks)>1:warnings.append('Selected checksum-matched chart PAK '+chart.name+'; alternative chart files preserved in source.')
         for k,names in [('1',['drums_1','drums_2','drums_3','drums_4']),('2',['guitar','bass','vocals']),('3',['song','crowd'])]:
             banks=[x for x in ini.parent.rglob('*') if x.name.lower() in (checksum+'_'+k+'.fsb.xen','a'+checksum+'_'+k+'.fsb.xen')]
