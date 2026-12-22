@@ -8,8 +8,8 @@ from song_audit import audit,metadata,sha,expected_hashes,AUDIO_EXT
 from midi_tools import transform
 from duplicates import profile,report as duplicate_report
 from library_review import write_review
-VERSION='2.6'
-from process_lock import OutputLock
+VERSION='2.7'
+from process_lock import OutputLock,wait_output_lock,BusyError
 FIELDS={'artist','album','genre','year','charter','icon','name'}
 def validate_options(group,drums,edits):
     if group not in ('artist','album','flat'):raise ValueError('Invalid organizer grouping')
@@ -102,8 +102,25 @@ def run(source,output,*,scan_only=False,group='artist',drums='keep',edits=None,b
     ref=Path(backup).resolve() if backup else None
     if ref and not ref.is_dir():raise ValueError('Backup must be an existing folder')
     dst.mkdir(parents=True,exist_ok=True);control=dst/'_GH2YARG';control.mkdir(exist_ok=True)
-    lock=OutputLock(control).acquire()
-    run=Path(tempfile.mkdtemp(prefix=time.strftime('%Y%m%d-%H%M%S')+'-',dir=control))
+    request_status=Path(status_path) if status_path else None
+    if request_status:request_status.parent.mkdir(parents=True,exist_ok=True)
+    def waiting(elapsed):
+        if request_status:atomic_json(request_status,{'version':VERSION,'phase':'waiting_lock','message':'Waiting for another library operation to finish; import will start automatically.','elapsed':elapsed,'total':0,'done':0,'counts':{},'active':{}})
+    # Background monitor calls must remain nonblocking; its queue retries BusyError.
+    lock=OutputLock(control).acquire() if origin_override is not None else wait_output_lock(control,stop_path,waiting if request_status else None)
+    if lock is None:
+        cancelled={'version':VERSION,'phase':'stopped','message':'Cancelled before accessing the library.','total':0,'done':0,'counts':{},'active':{}}
+        if request_status:atomic_json(request_status,cancelled)
+        else:
+            # Preserve the CLI's stopped status only when no other writer owns it.
+            try:cancel_lock=OutputLock(control).acquire()
+            except BusyError:pass
+            else:
+                try:atomic_json(control/'status.json',cancelled)
+                finally:cancel_lock.release()
+        return []
+    try:run=Path(tempfile.mkdtemp(prefix=time.strftime('%Y%m%d-%H%M%S')+'-',dir=control))
+    except Exception:lock.release();raise
     status_file=Path(status_path) if status_path else control/'status.json'
     stop=Path(stop_path) if stop_path else run/'stop.request'
     status_file.parent.mkdir(parents=True,exist_ok=True)

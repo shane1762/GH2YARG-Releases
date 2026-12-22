@@ -1,4 +1,4 @@
-GH2YARG v2.6 | Windows 10/11 x64 | Offline
+GH2YARG v2.7 | Windows 10/11 x64 | Offline
 =========================================
 Double-click the executable. Python and 7-Zip are bundled; standard
 Windows PowerShell and Windows Forms required. No first-run downloads.
@@ -446,3 +446,13 @@ v2.6: Keep both drum formats and prefer recently dated charts
   until the user confirms a same-layout archive plan.
 - Source scan-only plans also keep separate layout winners. Existing recovery
   vault items can be restored through library maintenance history.
+
+v2.7: Safe waiting for a busy destination library
+- Manual conversion, scan-only and organizer jobs wait for the existing OS
+  output lock and resume automatically. The display shows elapsed wait time.
+- Stop safely cancels a queued import without accessing song contents or
+  discarding the active operation's report. Background monitor retains its
+  nonblocking retry queue.
+- OS lock files are persistent; their presence alone does not imply a busy
+  library. Never remove a live lock file to force an import. Untagged legacy
+  sentinel files are not automatically removed because ownership is uncertain.

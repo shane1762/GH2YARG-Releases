@@ -5,8 +5,8 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from gh2yarg import convert_song, source_metadata, select_chart, chart_companion
-VERSION='2.6'
-from process_lock import OutputLock
+VERSION='2.7'
+from process_lock import OutputLock,wait_output_lock,BusyError
 from selection import load_plan
 from library_review import write_review
 from quality import partial_gh_profile
@@ -195,8 +195,25 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
  preferred_events={};preferred_results={}
  dst.mkdir(parents=True,exist_ok=True);control=dst/CONTROL;control.mkdir(exist_ok=True)
  # Unique per-run reports preserve history. Exclusive lock prevents two batches publishing concurrently.
- lock=OutputLock(control).acquire()
- run=Path(tempfile.mkdtemp(prefix=time.strftime('%Y%m%d-%H%M%S')+'-',dir=control))
+ # UI status is per request, never overwrite the active writer's shared status.
+ request_status=Path(status_path) if status_path else None
+ if request_status:request_status.parent.mkdir(parents=True,exist_ok=True)
+ def waiting(elapsed):
+  if request_status:atomic_json(request_status,{'version':VERSION,'phase':'waiting_lock','message':'Waiting for another library operation to finish; import will start automatically.','elapsed':elapsed,'total':0,'done':0,'counts':{},'active':{}})
+ lock=wait_output_lock(control,stop_path,waiting if request_status else None)
+ if lock is None:
+  cancelled={'version':VERSION,'phase':'stopped','message':'Cancelled before accessing the library.','total':0,'done':0,'counts':{},'active':{}}
+  if request_status:atomic_json(request_status,cancelled)
+  else:
+   # Preserve the CLI's stopped status only when no other writer owns it.
+   try:cancel_lock=OutputLock(control).acquire()
+   except BusyError:pass
+   else:
+    try:atomic_json(control/'status.json',cancelled)
+    finally:cancel_lock.release()
+  return []
+ try:run=Path(tempfile.mkdtemp(prefix=time.strftime('%Y%m%d-%H%M%S')+'-',dir=control))
+ except Exception:lock.release();raise
  status_path=Path(status_path) if status_path else control/'status.json';stop_path=Path(stop_path) if stop_path else run/'stop.request'
  status_path.parent.mkdir(parents=True,exist_ok=True)
  state_lock=threading.Lock(); reservations={}; title_reservations={}; title_index={}; outputs={}; names=set(); results=[]; active={}; total=0;started=time.monotonic()

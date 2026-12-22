@@ -44,6 +44,8 @@ jobs:
           try {
             & ./runtime/python.exe -m unittest test_v25.V25.test_real_vgmstream_ima
             if ($LASTEXITCODE -ne 0) { throw 'Bundled decoder failed' }
+            & ./runtime/python.exe -m unittest test_v27
+            if ($LASTEXITCODE -ne 0) { throw 'Windows output lock regression failed' }
           } finally { Pop-Location }
           foreach ($file in Get-ChildItem ./payload -Filter *.ps1) {
             $tokens=$null; $errors=$null
