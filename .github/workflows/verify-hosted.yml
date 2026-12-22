@@ -1,0 +1,25 @@
+name: GH2YARG hosted update verification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-hosted.yml', 'hosted-update-test.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-live-update:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Reconstruct trusted verifier and baseline
+        shell: bash
+        run: |
+          bash build-payload.sh
+          python3 -m zipfile -e base.zip v17
+          cp hosted-update-test.py payload/hosted-update-test.py
+      - name: Live public signed update, Windows runtime, GUI and rollback
+        shell: pwsh
+        run: |
+          & ./payload/runtime/python.exe ./payload/hosted-update-test.py
+          if ($LASTEXITCODE -ne 0) { throw 'Hosted update verification failed' }
