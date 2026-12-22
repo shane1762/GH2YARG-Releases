@@ -6,13 +6,13 @@ Add-Type -AssemblyName System.Drawing
 $sourceApp=$PSScriptRoot
 . (Join-Path $sourceApp 'UI.ps1')
 $homeDir=Join-Path $env:LOCALAPPDATA 'GH2YARG\Monitor'
-$appDir=Join-Path $env:LOCALAPPDATA 'GH2YARG\MonitorApp-v18'
+$appDir=Join-Path $env:LOCALAPPDATA 'GH2YARG\MonitorApp-v19'
 [IO.Directory]::CreateDirectory($homeDir)|Out-Null
 $cfgPath=Join-Path $homeDir 'config.json';$statusPath=Join-Path $homeDir 'status.json'
 $startupDir=[Environment]::GetFolderPath('Startup');$shortcut=Join-Path $startupDir 'GH2YARG Monitor.lnk'
 $exe=Join-Path $appDir 'runtime\pythonw.exe';$cli=Join-Path $appDir 'runtime\python.exe';$worker=Join-Path $appDir 'monitor.py'
 $formM=New-Object Windows.Forms.Form
-$formM.Text='GH2YARG v1.8 | Background library monitor';$formM.Size=New-Object Drawing.Size(1010,675);$formM.MinimumSize=New-Object Drawing.Size(1010,675)
+$formM.Text='GH2YARG v1.9 | Background library monitor';$formM.Size=New-Object Drawing.Size(1010,675);$formM.MinimumSize=New-Object Drawing.Size(1010,675)
 $formM.StartPosition='CenterScreen';$formM.AutoScaleMode='Dpi';$formM.Font=New-Object Drawing.Font('Segoe UI',10);$formM.BackColor=$uiBg
 $tabsM=New-Object Windows.Forms.TabControl;$tabsM.Dock='Fill';$formM.Controls.Add($tabsM)
 $setupM=New-Object Windows.Forms.TabPage;$setupM.Text='Import settings';$setupM.BackColor=$uiBg;$setupM.AutoScroll=$true;$tabsM.TabPages.Add($setupM)
@@ -63,14 +63,14 @@ if(Test-Path $cfgPath){
  $default=Join-Path $env:USERPROFILE 'Downloads';if(Test-Path $default){$watch.Text=$default};if($SuggestedOutput){$out.Text=$SuggestedOutput}
 }
 function Install-Monitor {
- $marker=Join-Path $appDir 'installed-v18.ok'
+ $marker=Join-Path $appDir 'installed-v19.ok'
  if((Test-Path $marker) -and (Test-Path $exe) -and (Test-Path $worker)){return}
- if(Test-Path $appDir){throw 'Incomplete monitor installation exists. Stop the monitor and remove the incomplete MonitorApp-v18 folder under LocalAppData\GH2YARG before retrying.'}
+ if(Test-Path $appDir){throw 'Incomplete monitor installation exists. Stop the monitor and remove the incomplete MonitorApp-v19 folder under LocalAppData\GH2YARG before retrying.'}
  $staging=$appDir+'-'+[Guid]::NewGuid().ToString('N')+'.tmp';[IO.Directory]::CreateDirectory($staging)|Out-Null
  try{
   Copy-Item -Path (Join-Path $sourceApp '*') -Destination $staging -Recurse -Force
   if(!(Test-Path (Join-Path $staging 'runtime\pythonw.exe')) -or !(Test-Path (Join-Path $staging 'monitor.py'))){throw 'Bundled monitor files missing'}
-  [IO.File]::WriteAllText((Join-Path $staging 'installed-v18.ok'),'1.8')
+  [IO.File]::WriteAllText((Join-Path $staging 'installed-v19.ok'),'1.9')
   Move-Item -LiteralPath $staging -Destination $appDir
  }finally{if(Test-Path $staging){Remove-Item -LiteralPath $staging -Recurse -Force}}
 }

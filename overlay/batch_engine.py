@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from gh2yarg import convert_song, source_metadata
-VERSION='1.8'
+VERSION='1.9'
 from process_lock import OutputLock
 from selection import load_plan
 from library_review import write_review

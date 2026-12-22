@@ -12,7 +12,7 @@ from process_lock import ProcessLock,BusyError
 from health import Health
 from recovery import policy
 from yarg_refresh import prepare as prepare_refresh, running as yarg_running
-VERSION='1.8'
+VERSION='1.9'
 PARTIAL=('.part','.crdownload','.download','.tmp','.partial','.aria2','.opdownload','.!qb')
 CORE_MARKERS={'song.ini','notes.mid','notes.chart','gh2yarg_manifest.json','gh2yarg_organized.json'}
 class Changed(RuntimeError):pass
@@ -35,26 +35,28 @@ def config(path):
     if not 1<=settle<=3600 or not 1<=interval<=300:raise ValueError('Invalid monitoring interval or settle time')
     backup=canon(x['backup']) if x.get('backup') else ''
     if backup and not Path(backup).is_dir():raise ValueError('Backup directory does not exist')
+    if backup and any(Path(p).is_relative_to(Path(backup)) for p in roots):raise ValueError('A watch folder cannot be inside or equal to its repair backup folder')
     scope=hashlib.sha256(json.dumps({'roots':sorted(roots),'output':dst,'group':group,'drums':drums},sort_keys=True).encode()).hexdigest()[:20]
     days=int(x.get('health_days',7))
     if not 1<=days<=90:raise ValueError('Health check interval must be 1-90 days')
     return {'auto_repair':bool(x.get('auto_repair',False)),'deep_audio':bool(x.get('deep_audio',False)),'health_days':days,'health_enabled':bool(x.get('health_enabled',True)),'auto_refresh':bool(x.get('auto_refresh',False)),'watch_folders':roots,'output':dst,'group':group,'drums':drums,'settle_seconds':settle,'interval_seconds':interval,'include_existing':bool(x.get('include_existing',False)),'backup':backup,'scope':scope}
-def excluded(p,dst,state_dir):
-    return (p.is_relative_to(dst) or p.is_relative_to(state_dir) or p.name=='_GH2YARG' or p.name.startswith('.gh2yarg-') or linked(p))
-def candidates(root,dst,state_dir):
+def excluded(p,dst,state_dir,extra=()):
+    return (p.is_relative_to(dst) or p.is_relative_to(state_dir) or any(p.is_relative_to(x) for x in extra) or p.name.casefold()=='_gh2yarg' or p.name.casefold().startswith('.gh2yarg-') or linked(p))
+def candidates(root,dst,state_dir,extra=(),onerror=None):
     """Discover archives and song roots without opening archives during polling."""
     seen=set()
-    for current,dirs,files in os.walk(root,followlinks=False):
+    if excluded(root,dst,state_dir,extra):return
+    for current,dirs,files in os.walk(root,followlinks=False,onerror=onerror):
         folder=Path(current)
-        dirs[:]=sorted(d for d in dirs if not excluded(folder/d,dst,state_dir) and not transient(d))
-        if any(n.lower() in CORE_MARKERS for n in files) and not dst.is_relative_to(folder) and not state_dir.is_relative_to(folder):
+        dirs[:]=sorted(d for d in dirs if not excluded(folder/d,dst,state_dir,extra) and not transient(d))
+        if any(n.lower() in CORE_MARKERS for n in files) and not dst.is_relative_to(folder) and not state_dir.is_relative_to(folder) and not any(x.is_relative_to(folder) for x in extra):
             key=canon(folder)
             if key not in seen:seen.add(key);yield folder,'folder'
             # A song root owns its content; do not separately import embedded files.
             dirs[:]=[];continue
         for n in sorted(files):
             p=folder/n
-            if p.suffix.lower() in ARCHIVES and not transient(n) and not linked(p):
+            if p.suffix.lower() in ARCHIVES and not transient(n) and not excluded(p,dst,state_dir,extra):
                 key=canon(p)
                 if key not in seen:seen.add(key);yield p,'archive'
 def snapshot_signature(path,kind):
@@ -181,13 +183,21 @@ class Monitor:
     def scan(self,now):
         observed=set();self.online=[];self.problems=[]
         dst=Path(self.cfg['output']);initial=self.cfg['include_existing']
+        extra=tuple([Path(self.cfg['backup'])] if self.cfg.get('backup') else [])
+        # Scheduled backups may live in a watched Downloads subtree. Never treat their content as new songs.
+        from care_center import read
+        care=read(self.home.parent/'schedule-settings.json')
+        if care.get('backup') and isinstance(care['backup'],str):
+            b=Path(canon(care['backup']))
+            if b!=dst and not any(Path(r).is_relative_to(b) for r in self.cfg['watch_folders']):extra=(*extra,b)
         for raw in self.cfg['watch_folders']:
             root=Path(raw)
             if not root.is_dir():self.problems.append('Watch folder unavailable: '+raw);continue
             self.online.append(raw)
             baseline=self.db.execute('SELECT 1 FROM roots WHERE scope=? AND root=?',(self.scope,raw)).fetchone() is None
+            errors=[]
             try:
-                for p,kind in candidates(root,dst,self.home):
+                for p,kind in candidates(root,dst,self.home,extra,errors.append):
                     key=canon(p)
                     if key in observed:continue
                     try:sig,ready,_=snapshot_signature(p,kind)
@@ -203,7 +213,8 @@ class Monitor:
                         obs=r['observations']+1;first=r['first_seen'] or now
                         state='queued' if ready and obs>=2 and now-first>=self.cfg['settle_seconds'] else 'waiting'
                         self.db.execute('UPDATE jobs SET observations=?,first_seen=?,state=?,message=?,updated=? WHERE scope=? AND path=?',(obs,first,state,'Ready to import' if state=='queued' else 'Waiting for stable download',now,self.scope,key))
-                self.db.execute('INSERT OR IGNORE INTO roots VALUES(?,?)',(self.scope,raw))
+                if errors:self.problems.extend(raw+': '+str(e) for e in errors)
+                else:self.db.execute('INSERT OR IGNORE INTO roots VALUES(?,?)',(self.scope,raw))
             except OSError as e:self.problems.append(raw+': '+str(e))
             self.db.commit()
         # Mark vanished unfinished jobs only under currently available watch roots.
@@ -281,10 +292,12 @@ class Monitor:
             self.active=key
             self.save_job(key,state='processing',attempts=r['attempts']+1,message='Validating and importing staged snapshot',updated=now);self.report('importing')
             try:
-                outcome=self.importer(Path(key),r['kind'],r['signature'],self.cfg,self.stop)
+                outcome=self.importer(Path(key),r['kind'],r['signature'],self.cfg,lambda:self.stop() or self.paused())
                 rows=outcome['results'];states=Counter(x['status'] for x in rows)
+                try:self.health.queue_paths([x.get('output') for x in rows if x['status'] in ('organized','repaired')])
+                except Exception as e:self.journal('health_queue_error',message=str(e))
                 if self.cfg['auto_refresh'] and (states['organized'] or states['repaired']):atomic_json(self.refresh_file,{'state':'pending','message':'New songs added'})
-                if outcome.get('interrupted'):state='waiting';msg='Interrupted safely; will resume on restart';attempts=r['attempts'];next_time=0
+                if outcome.get('interrupted'):state='waiting';msg='Paused or stopped safely; will resume when active';attempts=r['attempts'];next_time=0
                 elif states['failed']:
                     state,attempts,next_time,advice=policy([x.get('reason','') for x in rows if x['status']=='failed'],r['attempts']+1,now)
                     msg=f"{states['failed']} song(s) failed; "+advice

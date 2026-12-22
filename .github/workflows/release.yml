@@ -82,3 +82,23 @@ jobs:
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "GH2YARG v$VERSION" --notes "Automated signed release. Regression and Windows runtime checks passed." --draft "dist/GH2YARG_v$VERSION.release.json" "dist/GH2YARG_v$VERSION.update.zip"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+  hosted-update-windows:
+    needs: [publish]
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Reconstruct new trust anchor and fetch actual prior signed release
+        shell: bash
+        run: |
+          bash build-payload.sh
+          PREVIOUS=$(tr -d '\r\n' < release-previous.txt)
+          PYTHONPATH=payload python3 fetch-previous.py "$PREVIOUS" previous
+      - name: Actual prior updater downloads published release and starts Windows GUI
+        shell: pwsh
+        run: |
+          $version=(Get-Content ./release-version.txt -Raw).Trim()
+          $previous=(Get-Content ./release-previous.txt -Raw).Trim()
+          & ./previous/runtime/python.exe ./hosted-transition-test.py $version $previous previous
+          if ($LASTEXITCODE -ne 0) { throw 'Hosted update verification failed' }

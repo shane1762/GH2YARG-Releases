@@ -1,8 +1,18 @@
-GH2YARG v1.8 | Windows 10/11 x64 | Offline
+GH2YARG v1.9 | Windows 10/11 x64 | Offline
 =========================================
 Double-click the executable. Python and 7-Zip are bundled; standard
 Windows PowerShell and Windows Forms required. No first-run downloads.
 All source files and archives remain unchanged.
+
+NEW IN V1.9: SAFER BACKGROUND IMPORTS
+Background imports exclude configured repair and scheduled backup folders,
+including those inside download folders. A watch root cannot be a repair
+backup. Inaccessible directories are reported and do not complete the initial
+baseline scan. Pause cooperatively stops between songs in multi-song archives;
+restart or resume safely rechecks committed outputs instead of duplicating
+them. Newly imported or repaired songs enter the health queue immediately,
+without waiting for the next full library inventory. Existing settings and
+SQLite queues are retained through the versioned monitor handover.
 
 NEW IN V1.8: SIGNED UPDATES AND RELEASE AUTOMATION
 The updater pins an RSA public key and verifies a SHA-256 digital signature
