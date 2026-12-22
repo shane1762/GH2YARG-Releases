@@ -80,7 +80,7 @@ def check_song(folder):
 if __name__=='__main__':
     print(json.dumps(check_song(Path(sys.argv[1])),indent=2))
 
-def compare_source(q,path):
+def compare_source(q,path,recover_partial=False):
     """Reconstruct wall-clock times from emitted MIDI tempo events independently."""
     import bisect
     ppq,tracks=read_midi(path)
@@ -93,7 +93,7 @@ def compare_source(q,path):
     errors=[]
     for inst,stem in [('GUITAR','song_'),('BASS','song_rhythm_'),('DRUMS','song_drum_')]:
         for i,d in enumerate(['easy','medium','hard','expert']):
-            base=60+12*i;a=q.get(stem+d)
+            base=60+12*i;a=q.get(stem+d,not recover_partial)
             expected=sorted(set(t for t,v in zip(a[::2],a[1::2]) if (v>>16)&(127 if inst=='DRUMS' else 63)))
             pitches={base+j for j in (range(6) if inst=='DRUMS' else range(-1,5))}
             if inst=='DRUMS' and i==3:pitches.add(95)

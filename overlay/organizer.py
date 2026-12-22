@@ -8,7 +8,7 @@ from song_audit import audit,metadata,sha,expected_hashes,AUDIO_EXT
 from midi_tools import transform
 from duplicates import profile,report as duplicate_report
 from library_review import write_review
-VERSION='2.0'
+VERSION='2.1'
 from process_lock import OutputLock
 FIELDS={'artist','album','genre','year','charter','icon','name'}
 def validate_options(group,drums,edits):
@@ -95,7 +95,7 @@ def publish_copy(stage,destination,hashes):
         counter+=1;destination=base.with_name(safe_name(base.name[:115]+f' [{fp[:10]}'+(f'-{counter}' if counter>2 else '')+']'))
     destination.parent.mkdir(parents=True,exist_ok=True)
     stage.rename(destination);return destination,False
-def run(source,output,*,scan_only=False,group='artist',drums='keep',edits=None,backup=None,status_path=None,stop_path=None,origin_override=None,library_index=None):
+def run(source,output,*,scan_only=False,group='artist',drums='keep',edits=None,backup=None,status_path=None,stop_path=None,origin_override=None,library_index=None,exclude_title=False):
     src=Path(source).resolve();dst=Path(output).resolve();edits=edits or {};validate_options(group,drums,edits)
     if not src.exists() or (src.is_file() and src.suffix.lower() not in ARCHIVES):raise ValueError('Select a folder or supported archive')
     if src==dst or src.is_relative_to(dst) or dst.is_relative_to(src):raise ValueError('Choose a separate output directory outside the source')
@@ -187,6 +187,13 @@ def run(source,output,*,scan_only=False,group='artist',drums='keep',edits=None,b
                                         if scan_only:
                                             p['folder']=origin;row.update(status='scanned',reason='Audit/preview only; no song published',planned_output=str(target))
                                         else:
+                                            if exclude_title:
+                                                from batch_engine import index_titles,title_key,verified_title
+                                                key=title_key(sec.get('artist'),sec.get('name'))
+                                                prior=verified_title(index_titles(dst).get(key,[]))
+                                                if prior:
+                                                    p['folder']=str(prior);row.update(status='excluded',reason='Same artist and song title already present in library',output=str(prior))
+                                                    continue
                                             match=library_index.find(stage,hashes) if library_index else None
                                             out,duplicate=(match,True) if match else publish_copy(stage,target,hashes)
                                             if library_index:library_index.add(out)

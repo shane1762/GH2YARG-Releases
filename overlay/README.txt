@@ -366,3 +366,13 @@ See TEST_RESULTS_V10.json and prior regression records. Windows GUI and gameplay
 
 7-Zip 26.06 source and license: https://www.7-zip.org/
 Bundled attribution in tools/; Python license in runtime/LICENSE.txt.
+
+Version 2.1: GHWTDE import and background GH imports exclude a verified existing
+matching artist + song title (case/whitespace insensitive). Different artists
+with the same title are kept. Missing playable guitar, bass, drums or vocals,
+unreadable lyrics/phrase boundaries and chart/audio length mismatches are held
+in ZIP review archives, never added as playable song folders. Use Import
+results > Held for review and Open report folder; monitor archives are in
+_GH2YARG/held-monitor. Previously published songs are not modified. Incomplete
+source files still need original metadata/audio/chart files. No notes or
+lyrics are invented. Existing native organizer behavior is unchanged.

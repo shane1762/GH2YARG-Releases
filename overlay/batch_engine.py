@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from gh2yarg import convert_song, source_metadata, select_chart
-VERSION='2.0'
+VERSION='2.1'
 from process_lock import OutputLock
 from selection import load_plan
 from library_review import write_review
@@ -77,6 +77,36 @@ def verify_existing(folder,fp):
   if set(m['audio_sha256'])!={'drums_1','drums_2','drums_3','drums_4','guitar','bass','vocals','song','crowd'}:return False
   return all((folder/k).is_file() and sha(folder/k)==v for k,v in expected.items())
  except (OSError,ValueError,KeyError,TypeError):return False
+def title_key(artist,title):
+ return tuple(' '.join(str(x).casefold().split()) for x in (artist,title)) if artist and title and artist.casefold()!='unknown' else None
+def index_titles(root):
+ index={}
+ for base,dirs,files in os.walk(root,followlinks=False):
+  folder=Path(base)
+  keep=[]
+  for d in dirs:
+   try:
+    if d.casefold()!=CONTROL.casefold() and not d.startswith('.gh2yarg-') and not (folder/d).is_symlink() and not getattr((folder/d).lstat(),'st_file_attributes',0)&1024:keep.append(d)
+   except OSError:pass
+  dirs[:]=keep
+  if 'song.ini' not in files or (folder/'song.ini').is_symlink():continue
+  try:
+   c=configparser.ConfigParser(interpolation=None);c.read(folder/'song.ini',encoding='utf-8-sig');sec=c['song']
+   key=title_key(sec.get('artist'),sec.get('name'))
+   if key:index.setdefault(key,[]).append(folder)
+  except (OSError,ValueError,KeyError,configparser.Error):pass
+ return index
+def verified_title(candidates):
+ from song_audit import audit
+ for f in candidates:
+  try:
+   if f.is_symlink() or any(x.is_symlink() or getattr(x.lstat(),'st_file_attributes',0)&1024 for x in f.iterdir()):continue
+   if (f/'gh2yarg_manifest.json').is_file():
+    m=json.loads((f/'gh2yarg_manifest.json').read_text(encoding='utf-8'))
+    if verify_existing(f,m['source_fingerprint']):return f
+   elif not audit(f)['issues']:return f
+  except (OSError,ValueError,KeyError,TypeError):continue
+ return None
 def classify(e,stage):
  if isinstance(e,Problem):return e.code
  if isinstance(e,OSError):return 'OUTPUT_ERROR' if stage in ('metadata','publish','validation') or e.errno in (13,28) else 'UNEXPECTED'
@@ -155,7 +185,7 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
  run=Path(tempfile.mkdtemp(prefix=time.strftime('%Y%m%d-%H%M%S')+'-',dir=control))
  status_path=Path(status_path) if status_path else control/'status.json';stop_path=Path(stop_path) if stop_path else run/'stop.request'
  status_path.parent.mkdir(parents=True,exist_ok=True)
- state_lock=threading.Lock(); reservations={}; outputs={}; names=set(); results=[]; active={}; total=0;started=time.monotonic()
+ state_lock=threading.Lock(); reservations={}; title_reservations={}; title_index=index_titles(dst) if not scan_only else {}; outputs={}; names=set(); results=[]; active={}; total=0;started=time.monotonic()
  # Fingerprint index retained in each verified output.
  for f in dst.iterdir():
   if not f.is_dir():continue
@@ -179,13 +209,13 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
   names.add(candidate.casefold());return dst/candidate
  def worker(idx,item):
   origin=item.get('origin',item['path']+('::'+item['member'] if item['member'] else ''))
-  name=Path(item['path']).stem;stage='input';fp=None;owner=False;warnings=[];dest=None
+  name=Path(item['path']).stem;stage='input';fp=None;owner=False;warnings=[];dest=None;key=None;title_owner=False
   start=time.monotonic()
   def setstage(s):
    nonlocal stage
    stage=s
    with state_lock:active[str(idx)]={'song':name,'stage':s}
-  def result(status,**extra):return dict(index=idx,source=origin,song=name,status=status,stage=stage,seconds=round(time.monotonic()-start,2),**extra)
+  def result(status,**extra):return dict(index=idx,source=origin,song=name,status=status,stage=stage,seconds=round(time.monotonic()-start,2),title_key=list(key) if key else None,**extra)
   try:
    setstage('input')
    if item.get('error'):raise Problem(item.get('code','ARCHIVE_ERROR'),item['error'])
@@ -205,11 +235,16 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
      return result('failed',code=code,reason=str(e),action=ERROR_HELP.get(code,ERROR_HELP['UNEXPECTED']),traceback=traceback.format_exc(),fingerprint=fp,**extra)
     try:
      c,_=source_metadata(ini)
-     if c.has_section('SongInfo'):name=c['SongInfo'].get('artist','Unknown')+' - '+c['SongInfo'].get('title',ini.parent.name)
+     if c.has_section('SongInfo'):
+      sec=c['SongInfo'];name=sec.get('artist','Unknown')+' - '+sec.get('title',ini.parent.name)
+      key=title_key(sec.get('artist'),sec.get('title'))
     except Exception:pass
     try:info=source_info(ini)
     except Exception as e:
      if scan_only:return scan_failure(e)
+     with state_lock:matches=list(title_index.get(key,[]))
+     match=verified_title(matches)
+     if match:return result('excluded',reason='Same artist and song title already present in library',output=str(match))
      raise
     if info is None:
      try:
@@ -247,14 +282,26 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
     for f in existing:
      if verify_existing(f,fp):return result('duplicate',fingerprint=fp,output=str(f),reason='Identical source and verified output already exist',profile=profile(f))
      warnings.append('Existing output failed integrity verification: '+str(f)+'; move the damaged old folder out of your YARG library after checking the replacement.')
+    if key:
+     while True:
+      with state_lock:
+       pending=title_reservations.get(key)
+       if pending is None:title_reservations[key]=threading.Event();title_owner=True;matches=list(title_index.get(key,[]));break
+      pending.wait()
+     match=verified_title(matches)
+     if match:return result('excluded',fingerprint=fp,reason='Same artist and song title already present in library',output=str(match))
     needed=max(64*1024**2,int(source_bytes*1.25))
     if shutil.disk_usage(dst).free<needed:
      stop_path.touch();raise Problem('INSUFFICIENT_SPACE',f'Less than {needed//1024**2} MiB free for this song; stopping after active jobs')
     with state_lock:dest=reserve(name,fp)
-    stats,out=convert_song(ini,dst,destination=dest,fingerprint=fp,stage_notify=setstage)
+    stats,out=convert_song(ini,dst,destination=dest,fingerprint=fp,stage_notify=setstage,hold_dir=run/'held',recover_partial=True)
+    if stats.get('_held'):
+     return result('held',fingerprint=fp,held_path=str(out),**stats['_held'])
     v=json.loads((out/'validation_report.json').read_text(encoding='utf-8'))
     warnings.extend(v.get('warnings',[]))
-    with state_lock:outputs.setdefault(fp,[]).append(out)
+    with state_lock:
+     outputs.setdefault(fp,[]).append(out)
+     if key:title_index.setdefault(key,[]).append(out)
     return result('warning' if warnings else 'converted',fingerprint=fp,output=str(out),warnings=warnings,validation=v.get('source_timing',{}),profile=profile(out),repairs=[w for w in warnings if 'trimmed' in w or 'integrity' in w or 'Repaired' in w],**({'code':'OUTPUT_CORRUPT','action':ERROR_HELP['OUTPUT_CORRUPT']} if any('failed integrity' in w for w in warnings) else {}))
   except Exception as e:
    code=classify(e,stage)
@@ -262,6 +309,7 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
   finally:
    with state_lock:
     if owner:reservations.pop(fp).set()
+    if title_owner:title_reservations.pop(key).set()
     active.pop(str(idx),None)
  try:
   cache=tempfile.TemporaryDirectory(prefix='gh2yarg-archives-');status('scanning');items=discover_archives(src,dst,cache.name)
@@ -285,13 +333,20 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
     fill()
   # All completed songs are committed. Pending songs are rediscovered on next run.
   phase='stopped' if stop_path.exists() and len(results)<total else 'finished'
+  # A complete version later in the batch wins over a held alternate.
+  for r in results:
+   if not scan_only and r['status'] in ('held','failed') and r.get('title_key'):
+    match=verified_title(title_index.get(tuple(r['title_key']),[]))
+    if match:r.update(status='excluded',reason='Same artist and song title already in library; source unchanged'+('; review archive retained' if r.get('held_path') else ''),output=str(match))
+  results.sort(key=lambda r:r['status']=='held')
+  # Final JSON is authoritative after reconciliation.
   groups=duplicate_report(results,dst,run)
   doc={'version':VERSION,'scan_only':scan_only,'source':str(src),'output':str(dst),'total':total,'completed':len(results),'phase':phase,'counts':dict(Counter(r['status'] for r in results)),'results':results}
   atomic_json(run/'report.json',doc)
   write_review(run,doc,groups)
   status(phase)
   with (run/'report.csv').open('w',encoding='utf-8-sig',newline='') as f:
-   fields=['index','song','status','code','stage','reason','action','source','output','seconds','warnings','coverage','missing_instruments','missing_difficulties','quality_issues']
+   fields=['index','song','status','code','stage','reason','action','source','output','held_path','seconds','warnings','coverage','missing_instruments','missing_difficulties','quality_issues']
    w=csv.DictWriter(f,fields,extrasaction='ignore');w.writeheader()
    for r in results:
     q=r.get('profile',{}).get('quality',{})

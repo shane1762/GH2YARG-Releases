@@ -4,7 +4,7 @@ import argparse, configparser, hashlib, json, os, shutil, sqlite3, stat, tempfil
 from pathlib import Path
 from collections import Counter
 from archive_scan import ARCHIVES, discover, extract_members, safe_path
-from batch_engine import atomic_json,source_info
+from batch_engine import atomic_json,source_info,title_key,index_titles,verified_title
 from gh2yarg import convert_song, source_metadata
 from organizer import run as organize, content_hashes, ancillary_hashes
 from song_audit import metadata
@@ -12,7 +12,7 @@ from process_lock import ProcessLock,BusyError
 from health import Health
 from recovery import policy
 from yarg_refresh import prepare as prepare_refresh, running as yarg_running
-VERSION='2.0'
+VERSION='2.1'
 PARTIAL=('.part','.crdownload','.download','.tmp','.partial','.aria2','.opdownload','.!qb')
 CORE_MARKERS={'song.ini','notes.mid','notes.chart','gh2yarg_manifest.json','gh2yarg_organized.json'}
 class Changed(RuntimeError):pass
@@ -144,10 +144,16 @@ def import_item(path,kind,signature,settings,stop=lambda:False,library_index=Non
                         except Exception:pass # native organizer diagnoses malformed metadata
                     route='SNG' if item.get('container')=='SNG' else 'native'
                     if gh:
+                        sec=c['SongInfo'];key=title_key(sec.get('artist'),sec.get('title'))
+                        prior=verified_title(index_titles(dest).get(key,[]))
+                        if prior:
+                            results.append({'source':source,'song':sec.get('artist','Unknown')+' - '+sec.get('title','Unknown'),'status':'excluded','output':str(prior),'reason':'Same artist and song title already present in library','route':'GHWTDE'});continue
                         name,fp,_=source_info(ini);native=work/'converted';native.mkdir()
-                        _,folder=convert_song(ini,native,destination=native/'song',fingerprint=fp)
+                        stats,folder=convert_song(ini,native,destination=native/'song',fingerprint=fp,hold_dir=dest/'_GH2YARG'/'held-monitor',recover_partial=True)
+                        if stats.get('_held'):
+                            results.append({'source':source,'song':name,'status':'held','held_path':str(folder),'route':'GHWTDE',**stats['_held']});continue
                         route='GHWTDE'
-                    rows=organize(folder,dest,group=settings['group'],drums=settings['drums'],backup=settings.get('backup') or None,origin_override=source,library_index=library_index)
+                    rows=organize(folder,dest,group=settings['group'],drums=settings['drums'],backup=settings.get('backup') or None,origin_override=source,library_index=library_index,exclude_title=gh)
                     if not rows:raise ValueError('No song found in selected candidate')
                     for r in rows:
                         results.append({'source':source,'song':r.get('song'),'status':r['status'],'output':r.get('output'),'reason':r.get('reason'),'warnings':r.get('warnings',[]),'repairs':r.get('repairs',[]),'route':route,'drums':r.get('drums',{})})
@@ -301,7 +307,9 @@ class Monitor:
                 elif states['failed']:
                     state,attempts,next_time,advice=policy([x.get('reason','') for x in rows if x['status']=='failed'],r['attempts']+1,now)
                     msg=f"{states['failed']} song(s) failed; "+advice
-                elif states['organized'] or states['repaired']:state='imported';msg=f"{states['organized']+states['repaired']} song(s) added";attempts=r['attempts']+1;next_time=0
+                elif states['organized'] or states['repaired']:state='imported';msg=f"{states['organized']+states['repaired']} song(s) added; {states['held']} held for review";attempts=r['attempts']+1;next_time=0
+                elif states['held']:state='held';msg=f"{states['held']} song(s) held for instrument/lyric review";attempts=r['attempts']+1;next_time=0
+                elif states['excluded']:state='excluded';msg='Same artist and title already present';attempts=r['attempts']+1;next_time=0
                 elif states['duplicate']:state='duplicate';msg='Already imported, verified identical output';attempts=r['attempts']+1;next_time=0
                 else:state='skipped';msg='No supported song found';attempts=r['attempts']+1;next_time=0
                 self.save_job(key,state=state,attempts=attempts,next_attempt=next_time,message=msg,results=json.dumps(rows,ensure_ascii=False),updated=time.time())

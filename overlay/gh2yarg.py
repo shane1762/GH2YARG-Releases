@@ -1,6 +1,6 @@
 """GHWTDE PC QB/FSB4 -> ordinary MIDI and MP3 song folders. Python 3.10+."""
 from pathlib import Path
-import argparse, bisect, configparser, hashlib, json, math, re, shutil, struct, tempfile, zipfile, zlib, time
+import argparse, bisect, configparser, hashlib, json, math, re, shutil, struct, tempfile, zipfile, zlib, time, os, uuid
 from collections import Counter
 
 def qbkey(s): return zlib.crc32(s.lower().replace('/','\\').encode()) ^ 0xffffffff
@@ -114,13 +114,13 @@ def addnote(ev,c,t,l,n,v=100):
 def marker(ev,c,t,l,n):
     addnote(ev,c,t,l,n)
 
-def convert_chart(q,out):
+def convert_chart(q,out,recover_partial=False):
     c=Clock(q.get('fretbars'),q.get('timesig'));tracks=[track(c.events,'TEMPO')];stats={};last=0
     for instrument,stem,star in [('GUITAR','song_',''),('BASS','song_rhythm_','rhythm_'),('DRUMS','song_drum_','drum_')]:
         ev=[];counts={};flags=0
         if instrument!='DRUMS':ev.append((0,1,meta(1,'[ENHANCED_OPENS]')))
         for i,diff in enumerate(['easy','medium','hard','expert']):
-            a=q.get(stem+diff);base=60+12*i;counts[diff]=0
+            a=q.get(stem+diff,not recover_partial);base=60+12*i;counts[diff]=0
             if len(a)%2:raise ValueError('Odd note array')
             for t,val in zip(a[::2],a[1::2]):
                 mask=(val>>16)&0x7f; length=val&0xffff
@@ -148,7 +148,13 @@ def convert_chart(q,out):
     shift=0
     while pitched and max(pitched)+shift>84:shift-=12
     if pitched and min(pitched)+shift<36:raise ValueError('Vocal range cannot fit standard MIDI vocal range')
-    lyrics={t:s.replace('\\L','') for t,s in q.get('lyrics',bool(vox))}
+    try:
+        lyrics={t:s.replace('\\L','') for t,s in q.get('lyrics',bool(vox))}
+    except (ValueError,KeyError,TypeError,AttributeError) as e:
+        if not recover_partial:raise
+        lyrics={};stats.setdefault('review_reasons',[]).append('Unreadable authored lyric data: '+str(e))
+    if recover_partial and vox and not lyrics:
+        stats.setdefault('review_reasons',[]).append('No usable authored lyric text')
     # Older charts can have lyric events a few milliseconds away from their note.
     # Move only unambiguous, unpaired lyric events, never the actual vocal note.
     note_times={t for t,l,n in vox if n!=2}
@@ -180,7 +186,9 @@ def convert_chart(q,out):
         ordered.append((t,s))
     for t,s in ordered:ev.append((c.tick(t),2,meta(5,s)))
     phrases=q.get('vocals_phrases',False)[::2]
-    if not phrases and vox:raise ValueError('No vocal phrase data for authored vocal notes')
+    if not phrases and vox:
+        if not recover_partial:raise ValueError('No vocal phrase data for authored vocal notes')
+        stats.setdefault('review_reasons',[]).append('Missing authored vocal phrase boundaries')
     if phrases and phrases[-1]<last:phrases.append(last+200)
     if not vox and not phrases:stats.setdefault('chart_warnings',[]).append('Source has no authored vocal notes or phrases; instrumental charts retained without invented vocals.')
     phrase_count=0
@@ -263,11 +271,25 @@ def source_metadata(ini):
     """Recover an unambiguous missing/wrong checksum without modifying source."""
     cfg=configparser.ConfigParser(interpolation=None)
     repairs=[]
-    try:cfg.read(ini,encoding='utf-8-sig')
+    try:raw=ini.read_text(encoding='utf-8-sig')
     except UnicodeDecodeError:
-        cfg=configparser.ConfigParser(interpolation=None)
-        cfg.read(ini,encoding='cp1252')
+        raw=ini.read_text(encoding='cp1252')
         repairs.append('Repaired song.ini decoding using Windows-1252 fallback')
+    try:cfg.read_string(raw,source=str(ini))
+    except configparser.DuplicateOptionError as e:
+        if e.section!='SongInfo' or e.option!='modernstrobes':raise
+        # The duplicate game-only lighting setting has no effect on conversion.
+        lines=[];section='';seen=False
+        for line in raw.splitlines():
+            match=re.match(r'^\s*\[([^]]+)\]',line)
+            if match:section=match[1]
+            if section=='SongInfo' and re.match(r'^\s*modernstrobes\s*[:=]',line,re.I):
+                if seen:continue
+                seen=True
+            lines.append(line)
+        cfg=configparser.ConfigParser(interpolation=None)
+        cfg.read_string('\n'.join(lines),source=str(ini))
+        repairs.append('Repaired duplicate modernstrobes game-only lighting option')
     if not cfg.has_section('SongInfo'):return cfg,repairs
     sec=cfg['SongInfo'];key=sec.get('checksum','').strip().lower()
     files=[p for p in ini.parent.rglob('*') if p.is_file()]
@@ -288,7 +310,7 @@ def source_metadata(ini):
                 repairs.append(f'Repaired checksum {key or "(missing)"} -> {candidate} from unique complete bank set and readable chart')
     return cfg,repairs
 
-def convert_song(ini,out_root,*,destination=None,fingerprint=None,stage_notify=None):
+def convert_song(ini,out_root,*,destination=None,fingerprint=None,stage_notify=None,hold_dir=None,recover_partial=False):
     cfg,metadata_repairs=source_metadata(ini)
     if not cfg.has_section('SongInfo'):raise ValueError('Not a GHWTDE song.ini')
     s=cfg['SongInfo'];checksum=s.get('checksum','').lower()
@@ -302,7 +324,7 @@ def convert_song(ini,out_root,*,destination=None,fingerprint=None,stage_notify=N
         stage=Path(tmp)/'song';stage.mkdir()
         if stage_notify:stage_notify('chart')
         q=read_qb(chart,checksum)
-        stats=convert_chart(q,stage/'notes.mid')
+        stats=convert_chart(q,stage/'notes.mid',recover_partial=recover_partial)
         if stage_notify:stage_notify('audio')
         audio={}; warnings=list(metadata_repairs)+stats.pop('chart_warnings',[])
         if len(paks)>1:warnings.append('Selected checksum-matched chart PAK '+chart.name+'; alternative chart files preserved in source.')
@@ -311,7 +333,10 @@ def convert_song(ini,out_root,*,destination=None,fingerprint=None,stage_notify=N
             if len(banks)!=1:raise ValueError('Expected one bank '+k)
             dur=extract_bank(banks[0],names,stage,warnings)
             audio.update({name:dur for name in names})
-        if max(audio.values())-min(audio.values())>0.05 or stats['last_chart_ms']/1000>min(audio.values())+0.1:raise ValueError(f'Chart/audio duration mismatch: chart={stats["last_chart_ms"]/1000:.3f}s; stems={audio}')
+        if max(audio.values())-min(audio.values())>0.05 or stats['last_chart_ms']/1000>min(audio.values())+0.1:
+            message=f'Chart/audio duration mismatch: chart={stats["last_chart_ms"]/1000:.3f}s; stems={audio}'
+            if hold_dir is None:raise ValueError(message)
+            stats.setdefault('review_reasons',[]).append(message)
         if stage_notify:stage_notify('metadata')
         m=configparser.ConfigParser(interpolation=None);m['song']={'name':s.get('title',checksum),'artist':s.get('artist','Unknown'),'year':s.get('year',''),'genre':s.get('genre',''),'charter':cfg.get('ModInfo','Author',fallback='Unknown'),'five_lane_drums':'true','gh2yarg_source_game':s.get('GameCategory','unknown'),'song_length':str(round(max(audio.values())*1000)), 'diff_guitar':'0','diff_bass':'0','diff_drums':'0','diff_vocals':'0'}
         for key,val in [('album',s.get('album')),('track',s.get('track')),('playlist_track',s.get('playlist_track'))]:
@@ -325,11 +350,31 @@ def convert_song(ini,out_root,*,destination=None,fingerprint=None,stage_notify=N
         if stage_notify:stage_notify('validation')
         from validate import check_song, compare_source
         validation=check_song(stage)
-        validation['source_timing']=compare_source(q,stage/'notes.mid')
+        validation['source_timing']=compare_source(q,stage/'notes.mid',recover_partial=recover_partial)
         validation['warnings'].extend(warnings)
         (stage/'validation_report.json').write_text(json.dumps(validation,indent=2),encoding='utf-8')
         if fingerprint:
             (stage/'gh2yarg_manifest.json').write_text(json.dumps({'schema':1,'source_fingerprint':fingerprint,'midi_sha256':hashlib.sha256((stage/'notes.mid').read_bytes()).hexdigest(),'ini_sha256':hashlib.sha256((stage/'song.ini').read_bytes()).hexdigest(),'audio_sha256':{k:v['sha256'] for k,v in validation['audio'].items()}},indent=2),encoding='utf-8')
+        missing=[i for i in ('GUITAR','BASS','DRUMS') if not any(validation['tracks'][i]['gems'].values())]
+        if not validation['tracks']['VOCALS']['notes']:missing.append('VOCALS')
+        reasons=list(stats.get('review_reasons',[]))
+        if missing:reasons.append('Missing playable instruments: '+', '.join(missing))
+        if hold_dir is not None and reasons:
+            from duplicates import profile
+            held=Path(hold_dir);held.mkdir(parents=True,exist_ok=True)
+            # Non-playable archive in the report area, not a loose YARG song folder.
+            target=held/(dest.name[:100]+'-'+uuid.uuid4().hex[:12]+'.zip')
+            tmp=target.with_suffix('.tmp')
+            stats['status']='held for review';stats['missing_instruments']=missing;stats['review_reasons']=reasons
+            (stage/'conversion_report.json').write_text(json.dumps(stats,indent=2),encoding='utf-8')
+            p=profile(stage);p['folder']=str(target)
+            try:
+                with zipfile.ZipFile(tmp,'w',compression=zipfile.ZIP_STORED) as archive:
+                    for file in stage.iterdir():archive.write(file,file.name)
+                os.replace(tmp,target)
+            finally:tmp.unlink(missing_ok=True)
+            stats['_held']={'missing_instruments':missing,'reason':'; '.join(reasons),'profile':p,'validation':validation['source_timing'],'warnings':validation['warnings']}
+            return stats,target
         if stage_notify:stage_notify('publish')
         stage.rename(dest)
     return stats,dest

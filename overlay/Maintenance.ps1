@@ -4,7 +4,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $root=$PSScriptRoot;. (Join-Path $root 'UI.ps1');$homeDir=Join-Path $env:LOCALAPPDATA 'GH2YARG\Monitor';$cfg=Join-Path $homeDir 'config.json'
 if(!(Test-Path $cfg)){[Windows.Forms.MessageBox]::Show('Configure and start the background monitor first.','GH2YARG')|Out-Null;return}
-$form=New-Object Windows.Forms.Form;$form.Icon=New-Object Drawing.Icon((Join-Path $root 'GH2YARG.ico'));$form.Text='GH2YARG 2.0 | Library maintenance and undo';$form.Size=New-Object Drawing.Size(940,720);$form.StartPosition='CenterScreen';$form.BackColor=$uiBg;$form.AutoScaleMode='Dpi';$form.AutoScroll=$true;$form.Font=New-Object Drawing.Font('Segoe UI',10)
+$form=New-Object Windows.Forms.Form;$form.Icon=New-Object Drawing.Icon((Join-Path $root 'GH2YARG.ico'));$form.Text='GH2YARG 2.1 | Library maintenance and undo';$form.Size=New-Object Drawing.Size(940,720);$form.StartPosition='CenterScreen';$form.BackColor=$uiBg;$form.AutoScaleMode='Dpi';$form.AutoScroll=$true;$form.Font=New-Object Drawing.Font('Segoe UI',10)
 function ButtonM($t,$x,$y,$w){return (UIButton $form $t $x $y $w 35)}
 $intro=New-Object Windows.Forms.Label;$intro.Text='Close YARG before applying repairs, archiving alternatives, or undoing operations. Originals are preserved in the recovery vault.';$intro.SetBounds(18,15,880,50);$form.Controls.Add($intro)
 $dashboard=ButtonM 'Manage duplicates' 18 72 150;$repair=ButtonM 'Batch verified repair' 178 72 175;$archive=ButtonM 'Apply archive plan' 363 72 175;$undo=ButtonM 'Undo selected operation' 548 72 190;$reload=ButtonM 'Refresh history' 748 72 150
