@@ -1,8 +1,16 @@
-GH2YARG v1.9 | Windows 10/11 x64 | Offline
+GH2YARG v2.0 | Windows 10/11 x64 | Offline
 =========================================
 Double-click the executable. Python and 7-Zip are bundled; standard
 Windows PowerShell and Windows Forms required. No first-run downloads.
 All source files and archives remain unchanged.
+
+NEW IN V2.0: APP ICON AND CONVERSION RECOVERY
+Original guitar-pick icon on desktop windows, Start menu shortcuts and tray.
+Instrumental-only charts no longer require vocal phrases when no authored
+vocal notes exist. Optional unreadable section labels are omitted with a
+warning. Exact checksum chart selection supports unambiguous alternative PAKs
+and ordinary .pak filenames. Missing or ambiguous required data still fails.
+Source files and verified existing output are never overwritten.
 
 NEW IN V1.9: SAFER BACKGROUND IMPORTS
 Background imports exclude configured repair and scheduled backup folders,

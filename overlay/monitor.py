@@ -12,7 +12,7 @@ from process_lock import ProcessLock,BusyError
 from health import Health
 from recovery import policy
 from yarg_refresh import prepare as prepare_refresh, running as yarg_running
-VERSION='1.9'
+VERSION='2.0'
 PARTIAL=('.part','.crdownload','.download','.tmp','.partial','.aria2','.opdownload','.!qb')
 CORE_MARKERS={'song.ini','notes.mid','notes.chart','gh2yarg_manifest.json','gh2yarg_organized.json'}
 class Changed(RuntimeError):pass

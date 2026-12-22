@@ -1,11 +1,11 @@
-﻿# GH2YARG v1.9 persistent notification-area controls.
+﻿# GH2YARG v2.0 persistent notification-area controls.
 param([switch]$StartWorker)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $root=$PSScriptRoot;$homeDir=Join-Path $env:LOCALAPPDATA 'GH2YARG\Monitor'
 $exe=Join-Path $root 'runtime\pythonw.exe';$worker=Join-Path $root 'monitor.py';$config=Join-Path $homeDir 'config.json';$statusPath=Join-Path $homeDir 'status.json'
-$mutex=New-Object Threading.Mutex($false,'Local\GH2YARG-Tray-v19')
+$mutex=New-Object Threading.Mutex($false,'Local\GH2YARG-Tray-v20')
 try{$owned=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
 if(!$owned){$mutex.Dispose();exit}
 function Flag($name){[IO.File]::WriteAllText((Join-Path $homeDir $name),'1')}
@@ -20,7 +20,7 @@ function OpenPanelT{Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe')
 function OpenLibraryT($page){Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "'+(Join-Path $root 'Launcher.ps1')+'" -InitialPage "'+$page+'"') -WindowStyle Hidden}
 try{
  if($StartWorker){StartWorkerT}
- $tray=New-Object Windows.Forms.NotifyIcon;$tray.Icon=[Drawing.SystemIcons]::Application;$tray.Text='GH2YARG monitor';$tray.Visible=$true
+ $tray=New-Object Windows.Forms.NotifyIcon;$tray.Icon=New-Object Drawing.Icon((Join-Path $root 'GH2YARG.ico'));$tray.Text='GH2YARG monitor';$tray.Visible=$true
  $menu=New-Object Windows.Forms.ContextMenuStrip
  function ItemT($name,$action){$item=$menu.Items.Add($name);$item.Add_Click($action);return $item}
  $statusItem=$menu.Items.Add('Monitor status');$statusItem.Enabled=$false;$refreshItem=$menu.Items.Add('YARG refresh: not requested');$refreshItem.Enabled=$false

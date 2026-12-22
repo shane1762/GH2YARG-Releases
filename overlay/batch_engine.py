@@ -3,8 +3,8 @@ import argparse, configparser, csv, hashlib, json, os, re, shutil, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from gh2yarg import convert_song, source_metadata
-VERSION='1.9'
+from gh2yarg import convert_song, source_metadata, select_chart
+VERSION='2.0'
 from process_lock import OutputLock
 from selection import load_plan
 from library_review import write_review
@@ -59,9 +59,9 @@ def source_info(ini):
  if not key:raise Problem('INPUT_INI','Missing song checksum')
  name=s.get('artist','Unknown')+' - '+s.get('title',key)
  files=[p for p in ini.parent.rglob('*') if p.is_file()]
- charts=[p for p in files if p.name.lower().endswith('_song.pak.xen')]
- if len(charts)!=1:raise Problem('MISSING_CHART',f'Expected one chart PAK; found {len(charts)}')
- selected=[charts[0]]
+ charts=[p for p in files if p.name.lower().endswith(('_song.pak.xen','_song.pak'))]
+ try:selected=[select_chart(charts,key)]
+ except ValueError as e:raise Problem('MISSING_CHART',str(e)) from e
  for i in range(1,4):
   banks=[p for p in files if p.name.lower() in {f'{key}_{i}.fsb.xen',f'a{key}_{i}.fsb.xen'}]
   if len(banks)!=1:raise Problem('MISSING_AUDIO',f'Expected one bank {i}; found {len(banks)}')
@@ -203,6 +203,10 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
       if p:extra['profile']=p;name=p['artist']+' - '+p['title']
      except Exception:pass
      return result('failed',code=code,reason=str(e),action=ERROR_HELP.get(code,ERROR_HELP['UNEXPECTED']),traceback=traceback.format_exc(),fingerprint=fp,**extra)
+    try:
+     c,_=source_metadata(ini)
+     if c.has_section('SongInfo'):name=c['SongInfo'].get('artist','Unknown')+' - '+c['SongInfo'].get('title',ini.parent.name)
+    except Exception:pass
     try:info=source_info(ini)
     except Exception as e:
      if scan_only:return scan_failure(e)
