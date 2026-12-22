@@ -1,4 +1,4 @@
-﻿# GH2YARG v2.3 | Unified desktop workspace
+﻿# GH2YARG v2.4 | Unified desktop workspace
 param([string]$InitialPage='Overview')
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -20,7 +20,7 @@ function ConfirmUI($s,$title='Confirm'){return ([Windows.Forms.MessageBox]::Show
 function PickFolderUI($box){$d=New-Object Windows.Forms.FolderBrowserDialog;if(Test-Path -LiteralPath $box.Text -PathType Container){$d.SelectedPath=$box.Text};if($d.ShowDialog() -eq 'OK'){$box.Text=$d.SelectedPath};$d.Dispose()}
 function OpenFolderUI($p){if($p -and (Test-Path -LiteralPath $p -PathType Container)){Start-Process explorer.exe -ArgumentList ('"'+$p+'"')}else{InfoUI 'Choose an existing folder first.'}}
 function OpenFileUI($p,$missing){if($p -and (Test-Path -LiteralPath $p -PathType Leaf)){Start-Process -FilePath $p}else{InfoUI $missing}}
-$form=New-Object Windows.Forms.Form;$form.Icon=New-Object Drawing.Icon((Join-Path $root 'GH2YARG.ico'));$form.Text='GH2YARG 2.3 | Your song library';$form.StartPosition='CenterScreen';$form.Size=New-Object Drawing.Size(1180,790);$form.MinimumSize=New-Object Drawing.Size(820,650);$form.BackColor=$uiBg;$form.Font=New-Object Drawing.Font('Segoe UI',10);$form.AutoScaleMode='Dpi'
+$form=New-Object Windows.Forms.Form;$form.Icon=New-Object Drawing.Icon((Join-Path $root 'GH2YARG.ico'));$form.Text='GH2YARG 2.4 | Your song library';$form.StartPosition='CenterScreen';$form.Size=New-Object Drawing.Size(1180,790);$form.MinimumSize=New-Object Drawing.Size(820,650);$form.BackColor=$uiBg;$form.Font=New-Object Drawing.Font('Segoe UI',10);$form.AutoScaleMode='Dpi'
 $side=New-Object Windows.Forms.Panel;$side.Dock='Left';$side.Width=208;$side.BackColor=$uiNav
 $body=New-Object Windows.Forms.Panel;$body.Dock='Fill';$body.BackColor=$uiBg
 $form.Controls.Add($body);$form.Controls.Add($side)
@@ -33,7 +33,7 @@ foreach($name in $pageNames){
  $b=UIButton $side $name 12 $y 184 36;$b.TextAlign='MiddleLeft';$b.Padding=New-Object Windows.Forms.Padding(10,0,0,0);$b.FlatAppearance.BorderSize=0;$b.ForeColor=$uiWhite;$b.BackColor=$uiNav;$b.Tag=$name;$nav[$name]=$b;$y+=40
  $b.Add_Click({param($sender,$e) ShowPage ([string]$sender.Tag)})
 }
-$navFooter=UILabel $side 'v2.3  |  Offline' 18 690 180 28 10 $false ([Drawing.Color]::LightSteelBlue);$navFooter.Dock='Bottom';$navFooter.Padding=New-Object Windows.Forms.Padding(18,0,0,0)
+$navFooter=UILabel $side 'v2.4  |  Offline' 18 690 180 28 10 $false ([Drawing.Color]::LightSteelBlue);$navFooter.Dock='Bottom';$navFooter.Padding=New-Object Windows.Forms.Padding(18,0,0,0)
 function ShowPage($name){foreach($k in $pages.Keys){$pages[$k].Visible=($k -eq $name);$nav[$k].BackColor=if($k -eq $name){$uiAccent}else{$uiNav}};$pages[$name].BringToFront();$script:currentPage=$name;if($name -eq 'Notifications'){RefreshNotes};if($name -in @('Song browser','Duplicate management','Analytics')){NLEnter}}
 $script:currentPage='Overview'
 # OVERVIEW
@@ -75,6 +75,8 @@ $options=UIButton $card 'Advanced options' 658 173 190 35
 $planLabel=UILabel $card 'GH import: exclude existing artist/title; hold incomplete instruments.' 16 220 832 27 10 $false $uiMuted
 $start=UIButton $p 'Start import' 24 368 190 42 $true
 $goResults=UIButton $p 'View import results' 224 368 200 42
+$retryImport=UIButton $p 'Retry failed / held' 434 368 210 42
+$script:retryReport=$null
 $null=UILabel $p 'For mixed download folders, use Automation to identify and route both song types automatically.' 24 427 872 44 10 $false $uiMuted
 $null=UILabel $p 'Scan only checks the source and reports issues without adding songs to your library.' 24 475 872 46 10 $false $uiMuted
 # IMPORT RESULTS
@@ -330,7 +332,7 @@ function UpdateOverview {
  $available=$h -and (Test-Path -LiteralPath (Join-Path $monitorDir 'health\dashboard.html'))
  $healthDash.Enabled=[bool]($lib -and (Test-Path -LiteralPath $lib -PathType Container));foreach($button in @($homeReview,$healthReview,$healthCsv,$maintDash)){$button.Enabled=[bool]($lib -and (Test-Path -LiteralPath $lib -PathType Container))}
  $maintOpen.Enabled=Test-Path -LiteralPath $configPath
- $upgrading=$false;if($u -and $u.state -in @('checking','waiting')){try{$up=Get-Process -Id ([int]$u.pid) -ErrorAction Stop;$upgrading=$up.Path -like '*\GH2YARG\MonitorApp-v23\runtime\pythonw.exe'}catch{}};if($upgrading){foreach($button in @($autoPause,$autoRetryBtn,$autoExisting,$autoStop)){$button.Enabled=$false};$autoState.Text='Monitor update in progress'}
+ $upgrading=$false;if($u -and $u.state -in @('checking','waiting')){try{$up=Get-Process -Id ([int]$u.pid) -ErrorAction Stop;$upgrading=$up.Path -like '*\GH2YARG\MonitorApp-v24\runtime\pythonw.exe'}catch{}};if($upgrading){foreach($button in @($autoPause,$autoRetryBtn,$autoExisting,$autoStop)){$button.Enabled=$false};$autoState.Text='Monitor update in progress'}
  if($s -and [string]$s.updated -ne $script:autoStamp){
   $sel='';if($autoGrid.SelectedItems.Count){$sel=$autoGrid.SelectedItems[0].Tag.path}
   $autoGrid.BeginUpdate();$autoGrid.Items.Clear()
@@ -342,7 +344,7 @@ function UpdateOverview {
 }
 $autoGrid.Add_SelectedIndexChanged({if($autoGrid.SelectedItems.Count){$r=$autoGrid.SelectedItems[0].Tag;$lines=@($r.path,$r.message);foreach($song in @($r.results)){if($song){$lines+=($song.song+' | '+$song.status+' | '+$song.reason)}};$autoDetail.Text=$lines -join "`r`n"}else{$autoDetail.Text=''}})
 function SetBatchControls($running){
- foreach($ctrl in @($start,$source,$output,$sourceFolder,$sourceZip,$outputFolder,$mode,$scan,$options,$previous)){$ctrl.Enabled=!$running}
+ foreach($ctrl in @($start,$source,$output,$sourceFolder,$sourceZip,$outputFolder,$mode,$scan,$options,$previous,$retryImport)){$ctrl.Enabled=!$running}
  $stop.Enabled=$running
 }
 function ResetResults {
@@ -426,6 +428,14 @@ $previous.Add_Click({
  $latest=ReadJsonUI (Join-Path $output.Text.Trim() '_GH2YARG\latest_report.json')
  if($latest -and $latest.report){ShowImportReview $latest.report}else{InfoUI 'No previous import report was found in that output folder.'}
 })
+$retryImport.Add_Click({
+ if($mode.SelectedIndex -ne 0 -or $scan.Checked -or $script:planFile){InfoUI 'Retry is available in GH import mode, without scan-only or a preferred-version plan.';return}
+ $latest=ReadJsonUI (Join-Path $output.Text.Trim() '_GH2YARG\latest_report.json')
+ if(!$latest -or !$latest.report){InfoUI 'No previous import report was found in that output folder.';return}
+ if(!(ConfirmUI 'Retry only failed or held songs from the previous import? Successful songs and original files are preserved.')){return}
+ $script:retryReport=$latest.report
+ try{$start.PerformClick()}finally{$script:retryReport=$null}
+})
 $start.Add_Click({
  try{
   if($script:proc -and !$script:proc.HasExited){ShowPage 'Import results';return}
@@ -438,7 +448,7 @@ $start.Add_Click({
   SavePreferences
   $script:requestDir=Join-Path ([IO.Path]::GetTempPath()) ('GH2YARG-'+[Guid]::NewGuid());[IO.Directory]::CreateDirectory($script:requestDir)|Out-Null
   $script:statusFile=Join-Path $script:requestDir 'status.json';$script:stopFile=Join-Path $script:requestDir 'stop.request';$req=Join-Path $script:requestDir 'request.json'
-  @{source=$source.Text.Trim();output=$output.Text.Trim();workers=[int]$workers.Value;status_path=$script:statusFile;stop_path=$script:stopFile;scan_only=[bool]$scan.Checked;plan_path=$script:planFile;group=$script:orgGroup;drums=$script:orgDrums;edits=$script:orgEdits;backup=$script:backupFolder}|ConvertTo-Json -Depth 5|Set-Content -LiteralPath $req -Encoding UTF8
+  @{source=$source.Text.Trim();output=$output.Text.Trim();workers=[int]$workers.Value;status_path=$script:statusFile;stop_path=$script:stopFile;scan_only=[bool]$scan.Checked;plan_path=$script:planFile;retry_report=$script:retryReport;group=$script:orgGroup;drums=$script:orgDrums;edits=$script:orgEdits;backup=$script:backupFolder}|ConvertTo-Json -Depth 5|Set-Content -LiteralPath $req -Encoding UTF8
   ResetResults
   $engine=if($mode.SelectedIndex -eq 1){'organizer.py'}else{'batch_engine.py'}
   $psi=New-Object Diagnostics.ProcessStartInfo;$psi.FileName=$python;$psi.Arguments='"'+(Join-Path $root $engine)+'" --request "'+$req+'"';$psi.WorkingDirectory=$root;$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true

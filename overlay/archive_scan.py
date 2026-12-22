@@ -57,6 +57,7 @@ def gh_asset_kind(name):
     if n in ('song.ini.bak','song.ini.backup','song.ini.old','song.ini.orig','song.ini.disabled','song.ini.txt','song.ini~'):return 'backup'
     n=re.sub(r'\.(?:bak|backup|old|orig|disabled)$','',n)
     if re.fullmatch(r'.+_song\.pak(?:\.xen)?',n):return 'chart'
+    if re.fullmatch(r'.+_song\.pab(?:\.xen)?',n):return 'companion'
     if re.fullmatch(r'.+_[123]\.fsb(?:\.xen)?',n):return 'bank'
     return None
 def orphan_root(p):

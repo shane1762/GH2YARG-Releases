@@ -1,8 +1,18 @@
-GH2YARG v2.0 | Windows 10/11 x64 | Offline
+GH2YARG v2.4 | Windows 10/11 x64 | Offline
 =========================================
 Double-click the executable. Python and 7-Zip are bundled; standard
 Windows PowerShell and Windows Forms required. No first-run downloads.
 All source files and archives remain unchanged.
+
+NEW IN V2.4: EXPANDED FORMATS AND TARGETED RETRY
+FSB5 named or interleaved PCM/MPEG banks; PCM is written as lossless WAV.
+GH5/WoR compiled NOTE and matching split PAK/PAB files are parsed with bounds
+and checksum checks. Unknown codecs and ambiguous layouts still fail safely.
+Damaged vocal notes/phrases are held for review rather than guessed.
+Import songs > Retry failed / held reruns only the prior report's failed or
+held entries, using the same source and output. Successful songs, source
+files and historical reports are preserved. Missing retry sources are listed
+in the new JSON report. This format expansion is not an in-game test.
 
 NEW IN V2.0: APP ICON AND CONVERSION RECOVERY
 Original guitar-pick icon on desktop windows, Start menu shortcuts and tray.

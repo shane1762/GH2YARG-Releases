@@ -79,9 +79,16 @@ def check_song(folder,audio_names=None):
         except (OSError,ValueError,TypeError):pass
     if audio_names is not None and not set(standard[:7])<=set(audio_names):raise ValueError('Required instrument stem missing')
     for name in ([k for k in standard+['bank3_unassigned'] if k in audio_names] if audio_names is not None else standard):
-        raw=(folder/(name+'.mp3')).read_bytes()
-        from audio_formats import inspect_mp3
-        report['audio'][name]={**inspect_mp3(raw),'sha256':hashlib.sha256(raw).hexdigest()}
+        files=[folder/(name+ext) for ext in ('.mp3','.wav') if (folder/(name+ext)).is_file()]
+        if len(files)!=1:raise ValueError('Missing or ambiguous audio stem '+name)
+        raw=files[0].read_bytes()
+        if files[0].suffix=='.mp3':
+            from audio_formats import inspect_mp3
+            info=inspect_mp3(raw)
+        else:
+            from song_audit import verify_audio
+            info=verify_audio(files[0])
+        report['audio'][name]={**info,'sha256':hashlib.sha256(raw).hexdigest()}
     return report
 
 if __name__=='__main__':
@@ -107,8 +114,9 @@ def compare_source(q,path,recover_partial=False):
             actual=sorted({t for t,e,n in tracks['PART '+inst][0] if n in pitches})
             if len(expected)!=len(actual):raise ValueError(f'{inst} {d} onset count mismatch ({len(expected)} vs {len(actual)})')
             errors.extend(abs(t-milliseconds(t2)) for t,t2 in zip(expected,actual))
-    a=q.get('song_vocals',False)
-    expected=sorted(t for t,l,n in zip(a[::3],a[1::3],a[2::3]) if n!=2)
+    from gh2yarg import vocal_rows
+    vox,_=vocal_rows(q,recover_partial)
+    expected=sorted(t for t,l,n in vox if n!=2)
     actual=sorted(t for t,e,n in tracks['PART VOCALS'][0] if 36<=n<=84)
     if len(expected)!=len(actual):raise ValueError('Vocal onset count mismatch')
     errors.extend(abs(t-milliseconds(t2)) for t,t2 in zip(expected,actual))

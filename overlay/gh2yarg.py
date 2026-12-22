@@ -24,17 +24,38 @@ def unpack_chnk(raw,limit=256*1024**2):
         if nxt==0xffffffff:return bytes(data)
         if nxt<h+n or pos+nxt>=len(raw):raise ValueError('Invalid next CHNK offset')
         pos+=nxt
+def chart_companion(p):
+    target=p.name.lower().replace('_song.pak','_song.pab')
+    matches=[x for x in p.parent.iterdir() if x.is_file() and x.name.lower()==target]
+    if len(matches)>1:raise ValueError('Ambiguous split PAK/PAB companion')
+    if matches and (matches[0].is_symlink() or getattr(matches[0].lstat(),'st_file_attributes',0)&1024):raise ValueError('Linked PAB companion rejected')
+    return matches[0] if matches else None
 def pak_entries(p):
-    b=p.read_bytes()
-    if b.startswith(b'CHNK'):b=unpack_chnk(b)
-    result={}
-    for off in range(0,min(len(b),0x100000),32):
-        typ,rel,size,_,name,base,_,flags=ints(b,off,8)
-        if typ==0x2cb3ef3b: return result
-        if not typ or off+rel+size>len(b): raise ValueError('Unsupported PAK header')
-        if not size:continue
-        result[name]=b[off+rel:off+rel+size]
-    raise ValueError('PAK terminator not found')
+    def decode(path):
+        raw=path.read_bytes()
+        return unpack_chnk(raw) if raw.startswith(b'CHNK') else raw
+    b=decode(p)
+    def parse(raw,minimum=0):
+        result={};ranges=[]
+        for off in range(0,min(len(b),0x100000),32):
+            typ,rel,size,_,name,base,_,flags=ints(b,off,8)
+            if typ==0x2cb3ef3b:
+                if minimum and any(a<minimum for a,z in ranges):raise ValueError('Split PAK payload overlaps header')
+                if minimum and any(z>a2 for (a,z),(a2,z2) in zip(sorted(ranges),sorted(ranges)[1:])):raise ValueError('Overlapping PAK payloads')
+                return result
+            start=off+rel
+            if not typ or start+size>len(raw):raise ValueError('Unsupported PAK header or missing split PAB')
+            if not size:continue
+            if minimum and start<minimum:raise ValueError('Split PAK payload overlaps header')
+            if minimum and name in result:raise ValueError('Duplicate PAK entry checksum')
+            result[name]=raw[start:start+size];ranges.append((start,start+size))
+        raise ValueError('PAK terminator not found')
+    try:return parse(b)
+    except ValueError as original:
+        companion=chart_companion(p)
+        if companion is None:raise
+        try:return parse(b+decode(companion),len(b))
+        except ValueError as e:raise ValueError(str(original)+'; split PAB: '+str(e)) from e
 
 class QB:
     def __init__(self,b,name,qs):
@@ -96,7 +117,7 @@ class QB:
         return self.array(u32(self.b,p+12))
 
 def read_qb(p,checksum):
-    entries=pak_entries(p); names=[checksum.lower(),p.name.lower().split('_song')[0]]
+    entries=pak_entries(p); fallback=None; names=[checksum.lower(),p.name.lower().split('_song')[0]]
     names += [s[1:] for s in names if s.startswith(('a','b','c'))]
     for name in dict.fromkeys(names):
         b=entries.get(qbkey(f'songs/{name}.mid.qb'))
@@ -111,8 +132,28 @@ def read_qb(p,checksum):
                 if '\ufffd' in line:continue
                 m=re.match(r'^([0-9a-fA-F]{8})\s+"(.*)"$',line)
                 if m:strings[int(m[1],16)]=m[2]
-        return QB(b,name,strings)
-    raise ValueError('No supported World Tour mid.qb in PAK')
+        q=QB(b,name,strings)
+        try:
+            if q.get('fretbars',False):return q
+        except (ValueError,struct.error):pass
+        fallback=q
+    from note_chart import NoteChart
+    for name in dict.fromkeys(names):
+        note=entries.get(qbkey(f'songs/{name}.note')) or entries.get(qbkey(name+'.note'))
+        if note is None:
+            candidates=[v for v in entries.values() if len(v)>=28 and v[:4] in (b'\x40\xa0\x00\xd2',b'\x40\xc0\x01\xa3') and u32(v,4)==qbkey(name)]
+            if len(candidates)>1:raise ValueError('Ambiguous compiled NOTE chart')
+            if candidates:note=candidates[0]
+        if note is not None:
+            strings={}
+            for table in entries.values():
+                if table.startswith((b'\xff\xfe',b'\xfe\xff')):
+                    for line in table.decode('utf-16',errors='replace').splitlines():
+                        m=re.match(r'^([0-9a-fA-F]{8})\s+"(.*)"$',line)
+                        if m and '\ufffd' not in line:strings[int(m[1],16)]=m[2]
+            return NoteChart(note,name,strings)
+    if fallback is not None:return fallback
+    raise ValueError('No supported World Tour mid.qb or GH5/WoR NOTE in PAK')
 
 # Standard MIDI format 1; PPQ 960 preserves sub-millisecond timing.
 PPQ=960
@@ -154,8 +195,22 @@ def addnote(ev,c,t,l,n,v=100):
 def marker(ev,c,t,l,n):
     addnote(ev,c,t,l,n)
 
+def vocal_rows(q,recover_partial=False):
+    try:a=q.get('song_vocals',False)
+    except (ValueError,KeyError,TypeError,struct.error) as e:
+        if not recover_partial:raise
+        return [],'Unreadable vocal note table: '+str(e)
+    rows=list(zip(a[::3],a[1::3],a[2::3]))
+    usable=[r for r in rows if all(isinstance(i,int) for i in r) and 0<=r[0]<=86400000 and 0<=r[1]<=65535 and 0<=r[2]<=127]
+    bad=len(rows)-len(usable)
+    if len(a)%3 or bad:
+        if not recover_partial:raise ValueError('Invalid vocal note array')
+        return usable,f'Damaged vocal note table: {bad} invalid rows, {len(a)%3} trailing values; retained {len(usable)} complete rows'
+    return rows,None
 def convert_chart(q,out,recover_partial=False):
     c=Clock(q.get('fretbars'),q.get('timesig'));tracks=[track(c.events,'TEMPO')];stats={};last=0
+    if getattr(q,'warnings',[]):stats['chart_warnings']=list(q.warnings)
+    if getattr(q,'review_reasons',[]):stats['review_reasons']=list(q.review_reasons)
     for instrument,stem,star in [('GUITAR','song_',''),('BASS','song_rhythm_','rhythm_'),('DRUMS','song_drum_','drum_')]:
         ev=[];counts={};flags=0
         if instrument!='DRUMS':ev.append((0,1,meta(1,'[ENHANCED_OPENS]')))
@@ -182,8 +237,8 @@ def convert_chart(q,out,recover_partial=False):
                 if len(row)>=2:marker(ev,c,row[0],row[1],104)
         tracks.append(track(ev,'PART '+instrument));stats[instrument]={'note_groups_by_difficulty':counts,'hopo_events':flags}
     # GH vocals use (time ms, duration ms, pitch), 2 = glide, 26 = talkie.
-    a=q.get('song_vocals',False);vox=list(zip(a[::3],a[1::3],a[2::3]))
-    if len(a)%3:raise ValueError('Invalid vocal note array')
+    vox,damage=vocal_rows(q,recover_partial)
+    if damage:stats.setdefault('review_reasons',[]).append(damage)
     pitched=[n for t,l,n in vox if n not in (2,26)]
     shift=0
     while pitched and max(pitched)+shift>84:shift-=12
@@ -230,7 +285,14 @@ def convert_chart(q,out,recover_partial=False):
             pt,ps=ordered[-1];ordered[-1]=(pt,ps if ps.endswith('-') else ps+'-');s=s[1:]
         ordered.append((t,s))
     for t,s in ordered:ev.append((c.tick(t),2,meta(5,s)))
-    phrases=q.get('vocals_phrases',False)[::2]
+    try:
+        phrase_data=q.get('vocals_phrases',False)
+        phrases=phrase_data[::2]
+        if len(phrase_data)%2 or any(not isinstance(v,int) or v<0 for v in phrases) or any(a>=b for a,b in zip(phrases,phrases[1:])):
+            raise ValueError('Invalid authored phrase boundaries')
+    except (ValueError,KeyError,TypeError,struct.error) as e:
+        if not recover_partial:raise
+        phrases=[];stats.setdefault('review_reasons',[]).append('Unreadable authored vocal phrase boundaries: '+str(e))
     if not phrases and vox:
         if not recover_partial:raise ValueError('No vocal phrase data for authored vocal notes')
         stats.setdefault('review_reasons',[]).append('Missing authored vocal phrase boundaries')
@@ -275,12 +337,12 @@ def bank_key(name):
     return bytes(key)
 def clear_bank(p):
     b=p.read_bytes()
-    if b[:4] in (b'FSB3',b'FSB4'):return b
+    if b[:4] in (b'FSB3',b'FSB4',b'FSB5'):return b
     k=bank_key(p.name.split('.')[0])
     if not k:raise ValueError('Empty bank key')
     rev=b.translate(REVERSE); repeated=(k*(len(b)//len(k)+1))[:len(b)]
     d=(int.from_bytes(rev,'little')^int.from_bytes(repeated,'little')).to_bytes(len(b),'little')
-    if d[:4] not in (b'FSB3',b'FSB4'):raise ValueError('Unsupported bank encryption or filename '+p.name)
+    if d[:4] not in (b'FSB3',b'FSB4',b'FSB5'):raise ValueError('Unsupported bank encryption or filename '+p.name)
     return d
 def _legacy_bank(p,d,names,out,warnings=None):
     from audio_formats import split_interleaved, inspect_mp3
@@ -306,10 +368,11 @@ def extract_bank(p,names,out,warnings=None):
     d=clear_bank(p)
     try:return _legacy_bank(p,d,names,out,warnings)
     except ValueError as original:
-        from fsb_variants import recover_bank
+        from fsb5 import recover_bank
+        if d[:4]!=b'FSB5':from fsb_variants import recover_bank
         try:streams,info=recover_bank(d,names)
-        except ValueError as e:raise ValueError(str(original)+'; expanded MPEG route: '+str(e)) from e
-        for name,stream in streams.items():(out/(name+'.mp3')).write_bytes(stream)
+        except ValueError as e:raise ValueError(str(original)+'; expanded audio route: '+str(e)) from e
+        for name,stream in streams.items():(out/(name+'.'+info.get('extension','mp3'))).write_bytes(stream)
         if warnings is not None:warnings.append(p.name+': '+info['warning'])
         return info
 
@@ -387,7 +450,7 @@ def convert_song(ini,out_root,*,destination=None,fingerprint=None,stage_notify=N
         q=read_qb(chart,checksum)
         stats=convert_chart(q,stage/'notes.mid',recover_partial=recover_partial)
         if stage_notify:stage_notify('audio')
-        audio={}; warnings=list(metadata_repairs)+stats.pop('chart_warnings',[])
+        audio={}; audio_files={}; warnings=list(metadata_repairs)+stats.pop('chart_warnings',[])
         if source_recovery:
             stats['source_recovery']=source_recovery
             warnings.extend(source_recovery.get('repairs',[]))
@@ -399,9 +462,11 @@ def convert_song(ini,out_root,*,destination=None,fingerprint=None,stage_notify=N
             dur=extract_bank(banks[0],names,stage,warnings)
             if isinstance(dur,dict):
                 audio.update(dur['durations'])
+                audio_files.update({n:n+'.'+dur.get('extension','mp3') for n in dur['durations']})
                 if dur.get('review_reason'):stats.setdefault('review_reasons',[]).append(dur['review_reason'])
                 if k=='3' and set(dur['durations'])=={'song'}:warnings.append('Source bank contains backing audio only; optional crowd stem omitted.')
-            else:audio.update({name:dur for name in names})
+            else:
+                audio.update({name:dur for name in names});audio_files.update({name:name+'.mp3' for name in names})
         if max(audio.values())-min(audio.values())>0.05 or stats['last_chart_ms']/1000>min(audio.values())+0.1:
             message=f'Chart/audio duration mismatch: chart={stats["last_chart_ms"]/1000:.3f}s; stems={audio}'
             if hold_dir is None:raise ValueError(message)
@@ -423,7 +488,7 @@ def convert_song(ini,out_root,*,destination=None,fingerprint=None,stage_notify=N
         validation['warnings'].extend(warnings)
         (stage/'validation_report.json').write_text(json.dumps(validation,indent=2),encoding='utf-8')
         if fingerprint:
-            (stage/'gh2yarg_manifest.json').write_text(json.dumps({'schema':1,'source_fingerprint':fingerprint,'midi_sha256':hashlib.sha256((stage/'notes.mid').read_bytes()).hexdigest(),'ini_sha256':hashlib.sha256((stage/'song.ini').read_bytes()).hexdigest(),'audio_sha256':{k:v['sha256'] for k,v in validation['audio'].items()},**({'audio_layout':'backing_only'} if set(audio)=={'drums_1','drums_2','drums_3','drums_4','guitar','bass','vocals','song'} else {})},indent=2),encoding='utf-8')
+            (stage/'gh2yarg_manifest.json').write_text(json.dumps({'schema':1,'source_fingerprint':fingerprint,'midi_sha256':hashlib.sha256((stage/'notes.mid').read_bytes()).hexdigest(),'ini_sha256':hashlib.sha256((stage/'song.ini').read_bytes()).hexdigest(),'audio_sha256':{k:v['sha256'] for k,v in validation['audio'].items()},**({'audio_files':audio_files} if any(v.endswith('.wav') for v in audio_files.values()) else {}),**({'audio_layout':'backing_only'} if set(audio)=={'drums_1','drums_2','drums_3','drums_4','guitar','bass','vocals','song'} else {})},indent=2),encoding='utf-8')
         missing=[i for i in ('GUITAR','BASS','DRUMS') if not any(validation['tracks'][i]['gems'].values())]
         if not validation['tracks']['VOCALS']['notes']:missing.append('VOCALS')
         reasons=list(stats.get('review_reasons',[]))

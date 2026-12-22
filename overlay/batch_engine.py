@@ -1,10 +1,11 @@
 """GH2YARG v0.4: persistent, bounded, recoverable batch orchestration."""
+from manifest_audio import audio_hashes
 import argparse, configparser, csv, hashlib, json, os, re, shutil, sys, tempfile, threading, time, traceback, zipfile
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from gh2yarg import convert_song, source_metadata, select_chart
-VERSION='2.3'
+from gh2yarg import convert_song, source_metadata, select_chart, chart_companion
+VERSION='2.4'
 from process_lock import OutputLock
 from selection import load_plan
 from library_review import write_review
@@ -63,6 +64,8 @@ def source_info(ini):
  charts=[p for p in files if p.name.lower().endswith(('_song.pak.xen','_song.pak'))]
  try:selected=[select_chart(charts,key)]
  except ValueError as e:raise Problem('MISSING_CHART',str(e)) from e
+ companion=chart_companion(selected[0])
+ if companion:selected.append(companion)
  for i in range(1,4):
   banks=[p for p in files if p.name.lower() in {f'{key}_{i}.fsb.xen',f'a{key}_{i}.fsb.xen'}]
   if len(banks)!=1:raise Problem('MISSING_AUDIO',f'Expected one bank {i}; found {len(banks)}')
@@ -74,7 +77,7 @@ def verify_existing(folder,fp):
  try:
   m=json.loads((folder/'gh2yarg_manifest.json').read_text(encoding='utf-8'))
   if m['source_fingerprint']!=fp:return False
-  expected={'notes.mid':m['midi_sha256'],'song.ini':m['ini_sha256'],**{k+'.mp3':v for k,v in m['audio_sha256'].items()}}
+  expected={'notes.mid':m['midi_sha256'],'song.ini':m['ini_sha256'],**audio_hashes(m)}
   full={'drums_1','drums_2','drums_3','drums_4','guitar','bass','vocals','song','crowd'}
   if set(m['audio_sha256'])!=full and not (m.get('audio_layout')=='backing_only' and set(m['audio_sha256'])==full-{'crowd'}):return False
   return all((folder/k).is_file() and sha(folder/k)==v for k,v in expected.items())
@@ -172,13 +175,19 @@ def scan_zip(p):
      out.append({'path':str(p),'member':i.filename,'error':'Found chart PAK without a parent song.ini','code':'MISSING_METADATA'})
    return out or [{'path':str(p),'member':None,'skip':'ZIP contains no song.ini or chart PAK'}]
  except Exception as e:return [{'path':str(p),'member':None,'error':str(e)}]
-def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan_path=None):
+def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan_path=None,retry_report=None):
  from recovery import adaptive_workers
  auto_workers=not workers
  workers=adaptive_workers(workers)
  src=Path(src).resolve();dst=Path(dst).resolve()
  if not src.exists() or (src.is_file() and src.suffix.lower() not in ARCHIVES):raise ValueError('Select an existing folder, ZIP, RAR, 7z or SNG')
  if src==dst or src.is_relative_to(dst) or dst.is_relative_to(src):raise ValueError('Choose a separate destination outside the source folder and its parents')
+ retry_targets=None
+ if retry_report:
+  if scan_only or plan_path:raise ValueError('Retry cannot be combined with scan-only or a preferred-version plan')
+  previous=json.loads(Path(retry_report).read_text(encoding='utf-8-sig'))
+  if Path(previous['source']).resolve()!=src or Path(previous['output']).resolve()!=dst or previous.get('scan_only'):raise ValueError('Retry report must match the selected original source and output')
+  retry_targets={r['source'] for r in previous['results'] if r['status'] in ('failed','held')}
  plan=load_plan(plan_path,src) if not scan_only else {}
  preferred_events={};preferred_results={}
  dst.mkdir(parents=True,exist_ok=True);control=dst/CONTROL;control.mkdir(exist_ok=True)
@@ -334,6 +343,11 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
     active.pop(str(idx),None)
  try:
   cache=tempfile.TemporaryDirectory(prefix='gh2yarg-archives-');status('scanning');items=discover_archives(src,dst,cache.name,gh_recovery=True);recovery_index=RecoveryIndex(items)
+  def origin(i):return i.get('origin',i['path']+('::'+i['member'] if i['member'] else ''))
+  missing_retry=[]
+  if retry_targets is not None:
+   missing_retry=sorted(retry_targets-{origin(i) for i in items})
+   items=[i for i in items if origin(i) in retry_targets]
   available={i.get('origin',i['path']) for i in items}
   preferred_events={v['preferred']['source']:threading.Event() for v in plan.values() if v['preferred']['source'] in available}
   items.sort(key=lambda i:0 if i.get('origin',i['path']) in preferred_events else 1)
@@ -363,6 +377,7 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
   # Final JSON is authoritative after reconciliation.
   groups=duplicate_report(results,dst,run)
   doc={'version':VERSION,'scan_only':scan_only,'source':str(src),'output':str(dst),'total':total,'completed':len(results),'phase':phase,'counts':dict(Counter(r['status'] for r in results)),'results':results}
+  if retry_targets is not None:doc.update(retry_of=str(Path(retry_report).resolve()),retry_missing=missing_retry)
   atomic_json(run/'report.json',doc)
   write_review(run,doc,groups)
   status(phase)
@@ -379,11 +394,11 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
   lock.release()
   if 'cache' in locals():cache.cleanup()
 def main():
- p=argparse.ArgumentParser();p.add_argument('source',nargs='?');p.add_argument('output',nargs='?');p.add_argument('--workers',type=int,default=0);p.add_argument('--request');p.add_argument('--scan-only',action='store_true');p.add_argument('--plan');a=p.parse_args()
+ p=argparse.ArgumentParser();p.add_argument('source',nargs='?');p.add_argument('output',nargs='?');p.add_argument('--workers',type=int,default=0);p.add_argument('--request');p.add_argument('--scan-only',action='store_true');p.add_argument('--plan');p.add_argument('--retry-report');a=p.parse_args()
  try:
   if a.request:
-   r=json.loads(Path(a.request).read_text(encoding='utf-8-sig'));results=batch(r['source'],r['output'],r.get('workers',0),r.get('status_path'),r.get('stop_path'),r.get('scan_only',False),r.get('plan_path'))
-  else:results=batch(a.source,a.output,a.workers,scan_only=a.scan_only,plan_path=a.plan)
+   r=json.loads(Path(a.request).read_text(encoding='utf-8-sig'));results=batch(r['source'],r['output'],r.get('workers',0),r.get('status_path'),r.get('stop_path'),r.get('scan_only',False),r.get('plan_path'),r.get('retry_report'))
+  else:results=batch(a.source,a.output,a.workers,scan_only=a.scan_only,plan_path=a.plan,retry_report=a.retry_report)
   print(Counter(x['status'] for x in results))
   return 1 if any(x['status']=='failed' for x in results) else 0
  except Exception as e:

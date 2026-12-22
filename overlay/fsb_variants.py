@@ -35,7 +35,7 @@ def samples(data):
     if p!=end or h!=start+headers:raise ValueError('FSB sample sizes do not match declared table')
     return kind.decode(),flags,out
 
-def demux(data,channels,rate,ns,flags,mode=0x200):
+def demux(data,channels,rate,ns,flags,mode=0x200,allow_tail=False):
     # FMOD multichannel MPEG uses pairs, with an optional last mono channel.
     if mode&0x400 and mode&0x800:raise ValueError('Conflicting FSB mono/stereo layout')
     if mode&0x800 and channels%2:raise ValueError('Invalid all-stereo FSB channel count')
@@ -44,6 +44,7 @@ def demux(data,channels,rate,ns,flags,mode=0x200):
     alignment=16 if channels>2 and flags&0x60 else 4 if flags&0x40 else 2 if flags&0x20 else 1
     p=0;total=0
     while p<len(data):
+        if allow_tail and len(data)-p<=31 and not any(data[p:]):break
         group=[];frame_samples=None
         for ch in layout:
             n,r,_,s,c=header(data,p)

@@ -7,7 +7,7 @@ publication; leave original files untouched and preserve provenance.
 import hashlib, json, re, shutil, tempfile, configparser
 from pathlib import Path
 from archive_scan import gh_asset_kind, extract_members, safe_path, LIMIT
-from gh2yarg import read_qb, source_metadata
+from gh2yarg import read_qb, source_metadata, chart_companion
 
 SLOTS=('chart','bank 1','bank 2','bank 3')
 def media_id(name):
@@ -49,7 +49,7 @@ class Index:
         if not local:return None
         scratch=Path(scratch);scratch.mkdir(parents=True,exist_ok=True)
         details={'files':{},'missing':[],'rejected_donors':[],'metadata':'unknown','repairs':[]}
-        cache={};copied=0
+        cache={};copied=0;paired={}
         def fail(code,msg):
             raise RecoveryFailure(code,msg,details)
         def materialize(a):
@@ -74,6 +74,23 @@ class Index:
             with p.open('rb') as f:
                 for chunk in iter(lambda:f.read(1024*1024),b''):h.update(chunk)
             cache[tag]=(p,h.hexdigest());copied+=expected
+            if media_id(a['name'])[0]=='chart':
+                # Only pair files from the same original directory/container.
+                target=a['name'].lower().replace('_song.pak','_song.pab')
+                parent=tag.rsplit('/',1)[0] if 'row' in a else str(src.parent)
+                candidates={x['origin']:x for g in self.groups for x in g
+                            if x['name'].lower()==target and
+                            ((x['path']==a['path'] and str(Path(x['row']['path']).parent)==str(Path(a['row']['path']).parent)) if 'row' in x and 'row' in a else ('row' not in x and 'row' not in a and str(Path(x['path']).parent)==parent))
+                            and ('row' in x)==('row' in a)}
+                # For archive root members, origin includes the container before ::.
+                if 'row' in a:
+                    candidates={k:x for k,x in candidates.items() if x['path']==a['path'] and str(Path(x['row']['path']).parent)==str(Path(a['row']['path']).parent)}
+                if len(candidates)>1:raise ValueError('Conflicting split PAB companions')
+                if candidates:
+                    x=next(iter(candidates.values()));other,digest=materialize(x)
+                    companion=p.with_name(x['name']);shutil.copyfile(other,companion)
+                    cache[tag]=(p,hashlib.sha256((h.hexdigest()+digest).encode()).hexdigest())
+                    paired[tag]=(x,companion,digest)
             return cache[tag]
         def meta(a):
             try:
@@ -200,6 +217,10 @@ class Index:
                 name+='.xen';details['repairs'].append('Repaired bank extension: '+a['origin'])
             if slot=='chart' and not matches(a,key,slot):
                 name=key+'_song.pak.xen';details['repairs'].append('Repaired renamed chart using verified internal QB checksum: '+a['origin'])
+            if slot=='chart' and a['origin'] in paired:
+                x,companion,digest=paired[a['origin']]
+                shutil.move(str(companion),str(target/name.replace('_song.pak','_song.pab')))
+                details['files']['chart companion']={'source':x['origin'],'sha256':digest}
             shutil.move(str(p),str(target/name))
         if initial_ini and initial_ini.is_file():
             for p in initial_ini.parent.iterdir():

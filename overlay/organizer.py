@@ -8,7 +8,7 @@ from song_audit import audit,metadata,sha,expected_hashes,AUDIO_EXT
 from midi_tools import transform
 from duplicates import profile,report as duplicate_report
 from library_review import write_review
-VERSION='2.3'
+VERSION='2.4'
 from process_lock import OutputLock
 FIELDS={'artist','album','genre','year','charter','icon','name'}
 def validate_options(group,drums,edits):
