@@ -45,6 +45,33 @@ def source_identity(item):
         return parse_ini(p.read_bytes(),'SongInfo')
     except Exception:return None
 
+def source_date(item):
+    from chart_dates import gh_date
+    from gh2yarg import source_metadata
+    try:
+        if item.get('gh_orphan') or item.get('missing_ini'):return {}
+        p=Path(item['path'])
+        if item['member']:
+            rows=[r for r in item['members'] if r['path']==item['member'] and r['size']<=1024*1024]
+            if len(rows)!=1:return {}
+            with tempfile.TemporaryDirectory() as t:
+                extract_members(p,rows,Path(t))
+                return gh_date(source_metadata(Path(t).joinpath(*safe_path(item['member']).parts))[0])
+        return gh_date(source_metadata(p)[0]) if p.stat().st_size<=1024*1024 else {}
+    except Exception:return {}
+
+def same_layout(matches,family='five'):
+    from chart_dates import drum_family
+    return [(p,v) for p,v in matches if drum_family(v)==family]
+
+def current_matches(matches,incoming):
+    from chart_dates import newer
+    return [(p,v) for p,v in matches if not newer(incoming,v.get('chart_date'))]
+
+def gh_match(index,k,incoming=None,family='five'):
+    m=current_matches(same_layout(index.matches(k),family),incoming)
+    return m[0] if m else (None,None)
+
 class Index:
     def __init__(self,root):
         self.root=Path(root).resolve();self.lock=threading.RLock();self.entries=defaultdict(list);self.records={};self.hits=0;self.misses=0
@@ -52,7 +79,7 @@ class Index:
         if linked(ctl):raise ValueError('Linked library control folder')
         self.db=None
         try:
-            self.db=sqlite3.connect(ctl/'preflight-v25.sqlite3',check_same_thread=False,timeout=15)
+            self.db=sqlite3.connect(ctl/'preflight-v26.sqlite3',check_same_thread=False,timeout=15)
             self.db.execute('PRAGMA journal_mode=WAL');self.db.execute('CREATE TABLE IF NOT EXISTS entries(path TEXT PRIMARY KEY, sig TEXT, data TEXT)');self.db.commit()
         except sqlite3.Error:
             if self.db:self.db.close()

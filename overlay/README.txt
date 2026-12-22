@@ -1,4 +1,4 @@
-GH2YARG v2.5 | Windows 10/11 x64 | Offline
+GH2YARG v2.6 | Windows 10/11 x64 | Offline
 =========================================
 Double-click the executable. Python and 7-Zip are bundled; standard
 Windows PowerShell and Windows Forms required. No first-run downloads.
@@ -430,3 +430,19 @@ v2.5: Faster repeated imports and best-version recommendations
   https://github.com/vgmstream/vgmstream/tree/r2168
   https://github.com/vgmstream/vgmstream/releases/tag/r2168
   FFmpeg sources: https://ffmpeg.org/download.html
+
+
+v2.6: Keep both drum formats and prefer recently dated charts
+- Apply best to all keeps separate winners for four-lane/pro and five-lane
+  chart families. Unknown layouts are never automatically discarded except
+  exact copies. Same-layout ties without comparable dates remain for review.
+- Prefer a newer explicitly dated chart among equally ranked playable versions.
+  Date evidence is self-reported authoring metadata, not the song release year
+  or file-copy timestamp. Recognizes chart date/created/updated metadata and
+  authoring dates declared in GHWTDE ModInfo. Dates are retained on conversion.
+- Batch and background import no longer skip an incoming five-lane song just
+  because a four-lane song with the same artist/title is present. A newer
+  explicitly dated source is imported separately, leaving the old song intact
+  until the user confirms a same-layout archive plan.
+- Source scan-only plans also keep separate layout winners. Existing recovery
+  vault items can be restored through library maintenance history.

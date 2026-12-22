@@ -47,6 +47,8 @@ def profile(folder):
             p['integrity']='verified' if expected and all((folder/k).is_file() and sha(folder/k)==h for k,h in expected.items()) else 'failed'
         except Exception:p['integrity']='failed'
     from compare_detail import details
+    from chart_dates import authored
+    p['chart_date']=authored(('song',s))
     p['chart_details']=details(chart,s)
     detected=p['chart_details'].get('detected_drums')
     if mode=='unknown' and detected in ('four','four-inferred','five','pro'):
@@ -56,6 +58,8 @@ def profile(folder):
 def audio_hashes(p):return {k:v['sha256'] for k,v in p['audio'].items()}
 def compare(a,b):
     d=[]
+    if a.get('chart_date')!=b.get('chart_date'):
+        d.append('Chart date: '+str(a.get('chart_date',{}).get('date','unknown'))+' vs '+str(b.get('chart_date',{}).get('date','unknown')))
     da,db=a.get('chart_details',{}),b.get('chart_details',{})
     if da.get('tempo_map_sha256') and db.get('tempo_map_sha256') and da['tempo_map_sha256']!=db['tempo_map_sha256']:d.append('Tempo or time-signature map differs')
     ta,tb=da.get('tracks',{}),db.get('tracks',{})
@@ -107,7 +111,20 @@ def report(results,dst,run,scan_existing=True,existing_profiles=()):
         for p in variants:
             p['differences_from_first']=compare(base,p)
             p['identical_chart_and_audio']=bool(p['chart_sha256'] and p['audio'] and p.get('integrity')!='failed' and base.get('integrity')!='failed' and p['chart_sha256']==base['chart_sha256'] and audio_hashes(p)==audio_hashes(base) and p['drum_layout']==base['drum_layout'])
-        out.append({'artist':base['artist'],'title':base['title'],'variants':variants,'recommended':recommend(variants),'recommend_gh':recommend(variants,'gh'),'recommend_rb':recommend(variants,'rb')})
+        from chart_dates import drum_family,choose_partition
+        partitions={}
+        for i,v in enumerate(variants):partitions.setdefault(drum_family(v),[]).append(i)
+        def usable(v):return bool(v.get('fingerprint') and v['status'] in ('scanned','converted','warning','duplicate') and v.get('integrity')!='failed')
+        def identical(a,b):return bool(a.get('chart_sha256') and a['chart_sha256']==b.get('chart_sha256') and a.get('audio') and audio_hashes(a)==audio_hashes(b) and a['drum_layout']==b['drum_layout'])
+        auto=[]
+        for fam,indices in partitions.items():
+            candidates=[i for i in indices if usable(variants[i])]
+            if len(candidates)<2:continue
+            winner=choose_partition(variants,candidates,usable,identical)
+            if winner is None:continue
+            others=[i for i in candidates if i!=winner and (fam!='unknown' or identical(variants[winner],variants[i]))]
+            if others:auto.append({'preferred':winner,'alternates':others})
+        out.append({'auto_choices':auto,'artist':base['artist'],'title':base['title'],'variants':variants,'recommended':recommend(variants),'recommend_gh':recommend(variants,'gh'),'recommend_rb':recommend(variants,'rb')})
     (run/'duplicates.json').write_text(json.dumps(out,ensure_ascii=False,indent=2),encoding='utf-8')
     with (run/'duplicates.csv').open('w',newline='',encoding='utf-8-sig') as f:
         w=csv.writer(f);w.writerow(['Artist','Title','Status','Source','Folder','Drum layout','Source game','Chart format','Audio stems','Coverage slots / 13','Missing/empty instruments','Missing difficulties','Integrity','Recommended','Differences from first version'])

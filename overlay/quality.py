@@ -61,7 +61,9 @@ def rank(p,drum_preference='any'):
     return (q['integrity']!='failed',bool(q['audio_files']),q['coverage_slots'] is not None, bool(match) if drum_preference!='any' else True,q['coverage_slots'] if q['coverage_slots'] is not None else -1,q['integrity']=='verified',-len(q['technical_issues']),q['audio_files'])
 def recommend(variants,preference='any'):
     if not variants:return None
-    return max(range(len(variants)),key=lambda i:rank(variants[i],preference))
+    scores=[rank(v,preference) for v in variants];top=max(scores);indices=[i for i,s in enumerate(scores) if s==top]
+    dates=[variants[i].get('chart_date',{}).get('date') for i in indices]
+    return max(indices,key=lambda i:variants[i]['chart_date']['date']) if all(dates) else indices[0]
 
 def partial_gh_profile(ini,origin,reason):
     """Inventory independently of audio/conversion success; no playable output."""
@@ -97,5 +99,7 @@ def partial_gh_profile(ini,origin,reason):
                 if len(a)%3:raise ValueError('Odd QB vocal array')
                 p['tracks']['VOCALS']={'notes':sum(n!=2 for n in a[2::3])}
         except Exception as e:p['tracks']['inventory_error']=str(e)
+    from chart_dates import gh_date
+    p['chart_date']=gh_date(cfg)
     p['quality']=assess(p)
     return p

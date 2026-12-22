@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from gh2yarg import convert_song, source_metadata, select_chart, chart_companion
-VERSION='2.5'
+VERSION='2.6'
 from process_lock import OutputLock
 from selection import load_plan
 from library_review import write_review
@@ -71,7 +71,9 @@ def source_info(ini):
   if len(banks)!=1:raise Problem('MISSING_AUDIO',f'Expected one bank {i}; found {len(banks)}')
   selected.extend(banks)
  hashes=[sha(p) for p in selected]
- fp=hashlib.sha256(''.join(hashes).encode()).hexdigest()
+ from chart_dates import gh_date
+ declared=gh_date(c).get('date')
+ fp=hashlib.sha256((''.join(hashes)+(('|chart_date='+declared) if declared else '')).encode()).hexdigest()
  return name,fp,sum(p.stat().st_size for p in selected)
 def verify_existing(folder,fp):
  try:
@@ -198,7 +200,7 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
  status_path=Path(status_path) if status_path else control/'status.json';stop_path=Path(stop_path) if stop_path else run/'stop.request'
  status_path.parent.mkdir(parents=True,exist_ok=True)
  state_lock=threading.Lock(); reservations={}; title_reservations={}; title_index={}; outputs={}; names=set(); results=[]; active={}; total=0;started=time.monotonic()
- from preflight_index import Index as PreflightIndex, source_identity, differences, coverage, can_replace, incoming_chart
+ from preflight_index import Index as PreflightIndex, source_identity, differences, coverage, can_replace, incoming_chart, source_date, same_layout, current_matches, gh_match
  try:preflight=PreflightIndex(dst) if not scan_only else None
  except Exception:lock.release();raise
  # Fingerprint index retained in each verified output.
@@ -224,17 +226,19 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
   names.add(candidate.casefold());return dst/candidate
  def worker(idx,item):
   origin=item.get('origin',item['path']+('::'+item['member'] if item['member'] else ''))
-  name=Path(item['path']).stem;stage='input';fp=None;owner=False;warnings=[];dest=None;key=None;title_owner=False;recovery=None;review_reason=None;upgrade_candidate=None;upgrade_profile=None
+  name=Path(item['path']).stem;stage='input';fp=None;owner=False;warnings=[];dest=None;key=None;title_owner=False;recovery=None;review_reason=None;upgrade_candidate=None;upgrade_profile=None;incoming_date=None
   start=time.monotonic()
   def setstage(s):
    nonlocal stage
    stage=s
    with state_lock:active[str(idx)]={'song':name,'stage':s}
-  def result(status,**extra):return dict(index=idx,source=origin,song=name,status=status,stage=stage,seconds=round(time.monotonic()-start,2),title_key=list(key) if key else None,**({'recovery':recovery} if recovery is not None else {}),**extra)
+  def result(status,**extra):return dict(index=idx,source=origin,song=name,status=status,stage=stage,seconds=round(time.monotonic()-start,2),title_key=list(key) if key else None,chart_date=incoming_date or {},**({'recovery':recovery} if recovery is not None else {}),**extra)
   def existing_title():
-   nonlocal upgrade_candidate,upgrade_profile
+   nonlocal upgrade_candidate,upgrade_profile,incoming_date
    if not preflight or not key:return None
-   matches=preflight.matches(key)
+   matches=same_layout(preflight.matches(key))
+   if matches and incoming_date is None:incoming_date=source_date(item)
+   matches=current_matches(matches,incoming_date)
    upgrade_candidate=upgrade_profile=None
    if not matches:return None
    match,pr=matches[0]
@@ -306,6 +310,8 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
       name=native['artist']+' - '+native['title']
       return result('scanned' if scan_only else 'skipped',reason='Native YARG folder inventoried; not modified',profile=native)
      except Exception as e:return result('skipped',reason='Not GHWTDE or recognized YARG folder: '+str(e))
+    from chart_dates import gh_date
+    incoming_date=gh_date(c)
     name,fp,source_bytes=info
     if scan_only:
      # Use the same validator in a disposable scratch folder. No playable output
@@ -420,7 +426,7 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
   # A complete version later in the batch wins over a held alternate.
   for r in results:
    if not scan_only and r['status'] in ('held','failed') and r.get('title_key'):
-    match,pr=preflight.match(tuple(r['title_key']))
+    match,pr=gh_match(preflight,tuple(r['title_key']),r.get('chart_date'))
     if match and not replace_incomplete:r.update(status='excluded',reason='Same artist and song title already in library; source unchanged'+('; review archive retained' if r.get('held_path') else ''),output=str(match),already_in_library=True,existing_comparison=differences(pr))
   results.sort(key=lambda r:r['status']=='held')
   # Final JSON is authoritative after reconciliation.

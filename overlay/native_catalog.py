@@ -73,7 +73,7 @@ def basic(p,art_dir):
 
 def profile_variant(row,prof=None):
     q=row['quality'] or {};p=prof or {}
-    return {'folder':row['path'],'artist':row['artist'],'title':row['title'],'status':row['status'],'drum_layout':row['drums'],'quality':q,'audio':p.get('audio',{}),'stems':row['stems'],'integrity':p.get('integrity','not checked'),'chart_sha256':p.get('chart_sha256'),'tree_hash':p.get('tree_hash'),'source_game':p.get('source_game','unknown'),'chart_format':p.get('chart_format','unknown'),'tracks':p.get('tracks',{}),'chart_details':p.get('chart_details',{}),'signal':p.get('signal',{}),'art':row['art'],'reason':row['reason'],'warnings':row['warnings']}
+    return {'folder':row['path'],'artist':row['artist'],'title':row['title'],'status':row['status'],'drum_layout':row['drums'],'quality':q,'audio':p.get('audio',{}),'stems':row['stems'],'integrity':p.get('integrity','not checked'),'chart_sha256':p.get('chart_sha256'),'tree_hash':p.get('tree_hash'),'source_game':p.get('source_game','unknown'),'chart_format':p.get('chart_format','unknown'),'tracks':p.get('tracks',{}),'chart_details':p.get('chart_details',{}),'chart_date':p.get('chart_date',{}),'signal':p.get('signal',{}),'art':row['art'],'reason':row['reason'],'warnings':row['warnings']}
 
 def eligible(v):return bool(v.get('tree_hash')) and v.get('status') in ('healthy','warning') and v.get('integrity')!='failed'
 def alternate(v):return bool(v.get('tree_hash')) and v.get('status') in ('healthy','warning','failed')
@@ -164,6 +164,7 @@ def build(root,home,health,out,mode='quick',progress=None,stop=None,indexed=Fals
             elif not stamp and entry.pop('monitor_audit',None):changed=True
             monitor=entry.get('monitor_audit') if sig else None
             if not audit and monitor:audit=monitor
+            if audit and audit.get('profile') and 'chart_date' not in audit['profile']:audit=None
             store.put(name,entry,changed)
             if mode!='quick':records[name]=entry
             row={**entry['basic'],'path':name,'sng':p.is_file(),'status':'unchecked','reason':'','warnings':[]}
@@ -242,26 +243,30 @@ def choices_to_plan(snapshot,selection):
     return {'schema':1,'root':snapshot['root'],'groups':out}
 
 def suggestions(snapshot,mode='any',best=False):
+    from chart_dates import drum_family,choose_partition
     out=[];skipped=[]
     for g in snapshot['groups']:
-        i=g['recommended'].get(mode)
-        if i is None:
-            if best:skipped.append({'key':g['key'],'reason':'No verified playable winner'})
-            continue
-        p=g['variants'][i]
+        vs=g['variants']
         if best:
-            # Never make automated choices with incomplete verification. The user
-            # can select an uncertain alternate individually after inspection.
-            if not eligible(p) or any(not alternate(v) for v in g['variants']):
-                skipped.append({'key':g['key'],'reason':'Not all variants verified'});continue
-            from quality import rank
-            def score(v):return rank(v,mode)
-            ties=[v for j,v in enumerate(g['variants']) if j!=i and eligible(v) and score(v)==score(p) and not exact(p,v)]
-            if ties:
-                skipped.append({'key':g['key'],'reason':'Equal-scoring distinct versions; choose manually'});continue
-            alts=[{'path':v['folder'],'hash':v['tree_hash']} for j,v in enumerate(g['variants']) if i!=j and alternate(v)]
-        else:alts=[{'path':v['folder'],'hash':v['tree_hash']} for j,v in enumerate(g['variants']) if i!=j and exact(p,v)]
-        if alts:out.append({'key':g['key'],'preferred':p['folder'],'preferred_hash':p['tree_hash'],'alternates':alts})
+            partitions=defaultdict(list)
+            for i,v in enumerate(vs):partitions[drum_family(v)].append(i)
+            for family,indices in partitions.items():
+                if len(indices)<2:continue
+                if any(not alternate(vs[i]) for i in indices):
+                    skipped.append({'key':g['key'],'reason':'Not all '+family+' variants verified'});continue
+                i=choose_partition(vs,indices,eligible,exact,mode)
+                if i is None:
+                    skipped.append({'key':g['key'],'reason':'Equal or uncertain '+family+' versions; choose manually'});continue
+                p=vs[i]
+                # Unknown drum layouts are never discarded merely for sharing a title.
+                alts=[{'path':vs[j]['folder'],'hash':vs[j]['tree_hash']} for j in indices if j!=i and (family!='unknown' or exact(p,vs[j]))]
+                if alts:out.append({'key':g['key'],'preferred':p['folder'],'preferred_hash':p['tree_hash'],'alternates':alts})
+        else:
+            i=g['recommended'].get(mode)
+            if i is None:continue
+            p=vs[i]
+            alts=[{'path':v['folder'],'hash':v['tree_hash']} for j,v in enumerate(vs) if i!=j and exact(p,v)]
+            if alts:out.append({'key':g['key'],'preferred':p['folder'],'preferred_hash':p['tree_hash'],'alternates':alts})
     return {'schema':1,'root':snapshot['root'],'groups':out,'skipped':skipped,'best':best}
 
 def manage(root,monitor_home,action,snapshot=None,selection=None,ident=None,home=None,check=running):

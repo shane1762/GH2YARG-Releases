@@ -477,6 +477,9 @@ def convert_song(ini,out_root,*,destination=None,fingerprint=None,stage_notify=N
             stats.setdefault('review_reasons',[]).append(message)
         if stage_notify:stage_notify('metadata')
         m=configparser.ConfigParser(interpolation=None);m['song']={'name':s.get('title',checksum),'artist':s.get('artist','Unknown'),'year':s.get('year',''),'genre':s.get('genre',''),'charter':cfg.get('ModInfo','Author',fallback='Unknown'),'five_lane_drums':'true','gh2yarg_source_game':s.get('GameCategory','unknown'),'song_length':str(round(max(audio.values())*1000)), 'diff_guitar':'0','diff_bass':'0','diff_drums':'0','diff_vocals':'0'}
+        from chart_dates import gh_date
+        authored_date=gh_date(cfg)
+        if authored_date:m['song']['chart_date']=authored_date['date']
         for key,val in [('album',s.get('album')),('track',s.get('track')),('playlist_track',s.get('playlist_track'))]:
             if val:m['song'][key]=val
         for ext in ('.png','.jpg','.jpeg'):

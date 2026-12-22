@@ -5,7 +5,7 @@ from pathlib import Path
 from collections import Counter
 from archive_scan import ARCHIVES, discover, extract_members, safe_path, gh_asset_kind, orphan_root
 from batch_engine import atomic_json,source_info,title_key,index_titles,verified_title
-from preflight_index import Index as PreflightIndex, source_identity, differences
+from preflight_index import Index as PreflightIndex, source_identity, differences, source_date, gh_match
 from gh2yarg import convert_song, source_metadata
 from dlc_recovery import Index as RecoveryIndex, RecoveryFailure, identity
 from organizer import run as organize, content_hashes, ancillary_hashes
@@ -14,7 +14,7 @@ from process_lock import ProcessLock,BusyError
 from health import Health
 from recovery import policy
 from yarg_refresh import prepare as prepare_refresh, running as yarg_running
-VERSION='2.5'
+VERSION='2.6'
 PARTIAL=('.part','.crdownload','.download','.tmp','.partial','.aria2','.opdownload','.!qb')
 CORE_MARKERS={'song.ini','notes.mid','notes.chart','gh2yarg_manifest.json','gh2yarg_organized.json'}
 class Changed(RuntimeError):pass
@@ -125,7 +125,8 @@ class LibraryIndex:
         return None
 def import_item(path,kind,signature,settings,stop=lambda:False,library_index=None):
     """One stable package, potentially containing mixed GHWTDE/native songs."""
-    results=[];dest=Path(settings['output'])
+    from chart_dates import gh_date
+    results=[];dest=Path(settings['output']);target_family='four' if settings.get('drums')=='four' else 'five'
     with PreflightIndex(dest) as preflight, tempfile.TemporaryDirectory(prefix='gh2yarg-monitor-import-') as t:
         tmp=Path(t);snap=tmp/path.name;copy_snapshot(path,kind,snap,signature)
         cache=tmp/'archives';cache.mkdir()
@@ -143,7 +144,7 @@ def import_item(path,kind,signature,settings,stop=lambda:False,library_index=Non
             try:
                 ident=source_identity(item)
                 if ident:
-                    prior,pr=preflight.match(title_key(*ident))
+                    prior,pr=gh_match(preflight,title_key(*ident),source_date(item),target_family)
                     if prior:
                         results.append({'source':source,'song':' - '.join(ident),'status':'excluded','already_in_library':True,'output':str(prior),'reason':'Already in library before conversion','existing_comparison':differences(pr),'route':'GHWTDE'});continue
                 with tempfile.TemporaryDirectory(prefix='item-',dir=tmp) as w:
@@ -161,7 +162,7 @@ def import_item(path,kind,signature,settings,stop=lambda:False,library_index=Non
                     if gh:
                         if c is not None and identity(c):
                             sec=c['SongInfo'];key=title_key(sec.get('artist'),sec.get('title'))
-                            prior,pr=preflight.match(key)
+                            prior,pr=gh_match(preflight,key,gh_date(c),target_family)
                             if prior:
                                 results.append({'source':source,'song':sec.get('artist')+' - '+sec.get('title'),'status':'excluded','output':str(prior),'reason':'Same artist and song title already present in library','route':'GHWTDE'});continue
                         try:
@@ -173,7 +174,7 @@ def import_item(path,kind,signature,settings,stop=lambda:False,library_index=Non
                             if not recovered:raise
                             ini,recovery,review_reason=recovered;c,_=source_metadata(ini);info=source_info(ini)
                         sec=c['SongInfo'];key=title_key(sec.get('artist'),sec.get('title'))
-                        prior,pr=preflight.match(key)
+                        prior,pr=gh_match(preflight,key,gh_date(c),target_family)
                         if prior:
                             results.append({'source':source,'song':sec.get('artist','Unknown')+' - '+sec.get('title','Unknown'),'status':'excluded','output':str(prior),'reason':'Same artist and song title already present in library','route':'GHWTDE'});continue
                         name,fp,_=info;native=work/'converted';native.mkdir()
@@ -181,7 +182,7 @@ def import_item(path,kind,signature,settings,stop=lambda:False,library_index=Non
                         if stats.get('_held'):
                             results.append({'source':source,'song':name,'status':'held','held_path':str(folder),'route':'GHWTDE','recovery':recovery,**stats['_held']});continue
                         route='GHWTDE'
-                    rows=organize(folder,dest,group=settings['group'],drums=settings['drums'],backup=settings.get('backup') or None,origin_override=source,library_index=library_index,exclude_title=gh)
+                    rows=organize(folder,dest,group=settings['group'],drums=settings['drums'],backup=settings.get('backup') or None,origin_override=source,library_index=library_index,exclude_title=False)
                     if not rows:raise ValueError('No song found in selected candidate')
                     for r in rows:
                         if r.get('output') and r['status'] in ('organized','repaired','duplicate'):preflight.add(Path(r['output']))

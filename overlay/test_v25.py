@@ -55,7 +55,7 @@ class V25(unittest.TestCase):
     src=self.r/'src';self.source(src);out=self.r/'out';p=out/'song';fixture_song(p)
     ini=p/'song.ini';ini.write_text(ini.read_text().replace('True','False'))
     r=batch(src,out,workers=1)[0]
-    self.assertTrue(r['already_in_library']);self.assertTrue(r['existing_comparison']['drum_difference'])
+    self.assertFalse(r.get('already_in_library',False)) # four-lane never suppresses incoming five-lane
  def test_coverage_compare_and_undo(self):
     from library_ops import Vault
     from batch_engine import verify_existing
@@ -103,8 +103,10 @@ class V25(unittest.TestCase):
     doc=build(root,home,health,snap,'duplicates')
     self.assertFalse(suggestions(doc)['groups'])
     self.assertFalse(suggestions(doc,'any',best=True)['groups']) # equal coverage, distinct arrangements
-    plan=suggestions(doc,'gh',best=True);self.assertEqual(len(plan['groups']),1);self.assertEqual(plan['groups'][0]['preferred'],str(a))
+    self.assertFalse(suggestions(doc,'gh',best=True)['groups']) # preserve both
+    c=root/'c';shutil.copytree(a,c)
+    doc=build(root,home,health,snap,'duplicates');plan=suggestions(doc,'gh',best=True);self.assertEqual(len(plan['groups']),1);self.assertEqual(plan['groups'][0]['preferred'],str(a))
     selection=self.r/'selection.json';atomic_json(selection,plan)
     r=manage(root,mon,'archive',snap,selection,home=home,check=lambda:False)
-    self.assertEqual(r['results'][0]['status'],'archived');self.assertFalse(b.exists());self.assertTrue(a.exists())
-    manage(root,mon,'undo',ident=r['results'][0]['id'],home=home,check=lambda:False);self.assertTrue(b.exists())
+    self.assertEqual(r['results'][0]['status'],'archived');self.assertFalse(c.exists());self.assertTrue(a.exists());self.assertTrue(b.exists())
+    manage(root,mon,'undo',ident=r['results'][0]['id'],home=home,check=lambda:False);self.assertTrue(c.exists());self.assertTrue(b.exists())
