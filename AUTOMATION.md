@@ -1,0 +1,4 @@
+# GH2YARG release automation
+The first one-time configuration is the repository Actions secret GH2YARG_SIGNING_KEY, containing the private RSA key corresponding to overlay/release_trust.py. Never commit the key.
+The baseline is the immutable SHA-256-pinned v1.7 update package; overlay contains changed and added source files. Future releases update the overlay and release-version.txt in one commit on main. This triggers the tests, bundled Windows runtime/PowerShell parsing, build, signing, validation, and draft-to-stable publication. No manual asset uploads. No user song files are in this repo.
+A missing key or failed tests prevents publication. Workflow dispatch retries after secret setup. Existing releases are never overwritten. If a failed run leaves a draft, inspect it before deleting the draft and rerunning.

@@ -1,0 +1,83 @@
+name: GH2YARG signed release
+on:
+  push:
+    branches: [main]
+    paths: ['release-version.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gh2yarg-production-release
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Reconstruct pinned runtime and application
+        run: bash build-payload.sh
+      - name: Unit and regression tests
+        run: |
+          python3 payload/offline_start.py --self-check
+          cd payload
+          python3 -m unittest discover -p 'test_*.py'
+  windows-smoke:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Reconstruct payload
+        shell: bash
+        run: bash build-payload.sh
+      - name: Bundled Windows runtime check
+        shell: pwsh
+        run: |
+          & ./payload/runtime/python.exe ./payload/offline_start.py --self-check
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled runtime failed' }
+          foreach ($file in Get-ChildItem ./payload -Filter *.ps1) {
+            $tokens=$null; $errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
+  publish:
+    needs: [test, windows-smoke]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build verified release
+        run: |
+          bash build-payload.sh
+          VERSION=$(tr -d '\r\n' < release-version.txt)
+          python3 payload/make_update.py payload dist "$VERSION"
+      - name: Sign and verify
+        env:
+          SIGNING_KEY: ${{ secrets.GH2YARG_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SIGNING_KEY" ]; then echo 'One-time signing secret GH2YARG_SIGNING_KEY is missing.' >&2; exit 1; fi
+          umask 077
+          KEY=$(mktemp)
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$KEY"
+          unset SIGNING_KEY
+          VERSION=$(tr -d '\r\n' < release-version.txt)
+          python3 payload/sign_release.py "dist/GH2YARG_v$VERSION.release.json" "$KEY"
+          PYTHONPATH=payload python3 verify-package.py "$VERSION"
+      - name: Publish complete stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(tr -d '\r\n' < release-version.txt)
+          TAG="v$VERSION"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to overwrite signed assets.' >&2
+            exit 1
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "GH2YARG v$VERSION" --notes "Automated signed release. Regression and Windows runtime checks passed." --draft "dist/GH2YARG_v$VERSION.release.json" "dist/GH2YARG_v$VERSION.update.zip"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
