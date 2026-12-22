@@ -73,7 +73,7 @@ def gh_match(index,k,incoming=None,family='five'):
     return m[0] if m else (None,None)
 
 class Index:
-    def __init__(self,root):
+    def __init__(self,root,progress=None):
         self.root=Path(root).resolve();self.lock=threading.RLock();self.entries=defaultdict(list);self.records={};self.hits=0;self.misses=0
         ctl=self.root/'_GH2YARG';ctl.mkdir(parents=True,exist_ok=True)
         if linked(ctl):raise ValueError('Linked library control folder')
@@ -84,7 +84,8 @@ class Index:
         except sqlite3.Error:
             if self.db:self.db.close()
             self.db=None
-        self.refresh()
+        try:self.refresh(progress)
+        except BaseException:self.close();raise
     def __enter__(self):return self
     def __exit__(self,*args):self.close()
     def close(self):
@@ -131,13 +132,19 @@ class Index:
             if signature(p)!=sig:raise ValueError('Library changed during indexing')
         except Exception:return []
         self.save(p,sig,d);return d
-    def refresh(self):
+    def refresh(self,progress=None):
+        stats={'folders':0,'files':0,'archives':0,'candidates':0}
         with self.lock:
             self.entries.clear();self.records.clear();seen=set()
             for base,dirs,files in os.walk(self.root,followlinks=False):
-                p=Path(base);dirs[:]=[n for n in dirs if n.casefold()!='_gh2yarg' and not n.startswith('.gh2yarg-') and not linked(p/n)]
+                p=Path(base);stats['folders']+=1;stats['files']+=len(files)
+                if progress:progress('Checking existing library',stats,p)
+                dirs[:]=[n for n in dirs if n.casefold()!='_gh2yarg' and not n.startswith('.gh2yarg-') and not linked(p/n)]
                 candidates=([p] if 'song.ini' in files and not linked(p/'song.ini') else [])+[p/n for n in files if Path(n).suffix.lower() in ARCHIVES and not linked(p/n)]
                 for f in candidates:
+                    stats['candidates']+=1
+                    if f.is_file():stats['archives']+=1
+                    if progress:progress('Checking existing library',stats,f)
                     try:self.add(f);seen.add(str(f))
                     except (OSError,ValueError):pass
             if self.db:

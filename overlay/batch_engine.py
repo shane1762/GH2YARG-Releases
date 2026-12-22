@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from gh2yarg import convert_song, source_metadata, select_chart, chart_companion
-VERSION='2.7'
+VERSION='2.8'
 from process_lock import OutputLock,wait_output_lock,BusyError
 from selection import load_plan
 from library_review import write_review
@@ -218,7 +218,15 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
  status_path.parent.mkdir(parents=True,exist_ok=True)
  state_lock=threading.Lock(); reservations={}; title_reservations={}; title_index={}; outputs={}; names=set(); results=[]; active={}; total=0;started=time.monotonic()
  from preflight_index import Index as PreflightIndex, source_identity, differences, coverage, can_replace, incoming_chart, source_date, same_layout, current_matches, gh_match
- try:preflight=PreflightIndex(dst) if not scan_only else None
+ from scan_progress import ScanProgress,ScanStopped
+ def scan_status(info):
+  atomic_json(status_path,{'version':VERSION,'phase':'scanning','total':0,'done':0,'counts':{},'active':{},'scan':info,'elapsed':round(time.monotonic()-started,1),'report':str(run),'stop_path':str(stop_path)})
+ progress=ScanProgress(scan_status,stop_path)
+ try:
+  progress('Preparing import',{'folders':0,'files':0,'archives':0,'candidates':0},dst,True)
+  preflight=PreflightIndex(dst,progress=progress) if not scan_only else None
+ except ScanStopped:
+  atomic_json(status_path,{'version':VERSION,'phase':'stopped','total':0,'done':0,'counts':{},'active':{}});lock.release();return []
  except Exception:lock.release();raise
  # Fingerprint index retained in each verified output.
  for f in dst.iterdir():
@@ -414,7 +422,7 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
     if title_owner:title_reservations.pop(key).set()
     active.pop(str(idx),None)
  try:
-  cache=tempfile.TemporaryDirectory(prefix='gh2yarg-archives-');status('scanning');items=discover_archives(src,dst,cache.name,gh_recovery=True);recovery_index=RecoveryIndex(items)
+  cache=tempfile.TemporaryDirectory(prefix='gh2yarg-archives-');progress('Searching source folders',{'folders':0,'files':0,'archives':0,'candidates':0},src,True);items=discover_archives(src,dst,cache.name,gh_recovery=True,progress=progress);progress('Preparing conversion queue',{k:progress.info.get(k,0) for k in ('folders','files','archives','candidates')},src,True);recovery_index=RecoveryIndex(items)
   def origin(i):return i.get('origin',i['path']+('::'+i['member'] if i['member'] else ''))
   missing_retry=[]
   if retry_targets is not None:
@@ -462,6 +470,8 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
     w.writerow({k:(chr(39)+v if isinstance(v,str) and v.startswith(('=','+','-','@','\t','\r')) else v) for k,v in row.items()})
   atomic_json(control/'latest_report.json',{'report':str(run/'report.json'),'csv':str(run/'report.csv'),'phase':phase,'review':str(run/'library.html')})
   return results
+ except ScanStopped:
+  status('stopped');return []
  finally:
   if 'preflight' in locals() and preflight:preflight.close()
   lock.release()

@@ -8,7 +8,7 @@ from song_audit import audit,metadata,sha,expected_hashes,AUDIO_EXT
 from midi_tools import transform
 from duplicates import profile,report as duplicate_report
 from library_review import write_review
-VERSION='2.7'
+VERSION='2.8'
 from process_lock import OutputLock,wait_output_lock,BusyError
 FIELDS={'artist','album','genre','year','charter','icon','name'}
 def validate_options(group,drums,edits):
@@ -18,12 +18,14 @@ def validate_options(group,drums,edits):
     for k,v in edits.items():
         if not isinstance(v,str) or not v.strip() or '\n' in v or '\r' in v or '\0' in v or len(v)>512:raise ValueError('Invalid metadata: '+k)
         if k=='year' and not re.fullmatch(r'\d{4}',v):raise ValueError('Year must contain four digits')
-def index_reference(roots,dst):
-    found={}
+def index_reference(roots,dst,progress=None):
+    found={};stats={'folders':0,'files':0,'archives':0,'candidates':0}
     for root in roots:
         if not root or not root.is_dir():continue
         for p,dirs,files in os.walk(root):
-            folder=Path(p);dirs[:]=[d for d in dirs if d!='_GH2YARG' and not (folder/d).is_symlink() and not (folder/d).resolve().is_relative_to(dst)]
+            folder=Path(p);stats['folders']+=1;stats['files']+=len(files)
+            if progress:progress('Indexing repair references',stats,folder)
+            dirs[:]=[d for d in dirs if d!='_GH2YARG' and not (folder/d).is_symlink() and not (folder/d).resolve().is_relative_to(dst)]
             for n in files:
                 f=folder/n
                 if f.is_symlink():continue
@@ -131,10 +133,14 @@ def run(source,output,*,scan_only=False,group='artist',drums='keep',edits=None,b
         results.append(r)
         with (run/'events.jsonl').open('a',encoding='utf-8') as f:f.write(json.dumps(r,ensure_ascii=False)+'\n')
         state('running')
+    from scan_progress import ScanProgress,ScanStopped
+    started=time.monotonic()
+    def scan_status(info):atomic_json(status_file,{'version':VERSION,'phase':'scanning','total':0,'done':0,'counts':{},'active':{},'scan':info,'elapsed':round(time.monotonic()-started,1),'report':str(run),'eta':None})
+    progress=ScanProgress(scan_status,stop)
     try:
-        state('scanning');roots=[src if src.is_dir() else None,ref];refs=index_reference(roots,dst);cache={}
+        progress('Indexing repair references',{'folders':0,'files':0,'archives':0,'candidates':0},src,True);roots=[src if src.is_dir() else None,ref];refs=index_reference(roots,dst,progress);cache={}
         with tempfile.TemporaryDirectory(prefix='gh2yarg-archive-') as ar:
-            items=discover(src,dst,ar,native_orphans=True);total=len(items);state('running')
+            items=discover(src,dst,ar,native_orphans=True,progress=progress);total=len(items);state('running')
             for i,item in enumerate(items,1):
                 if stop.exists():break
                 origin=origin_override or item.get('origin',item['path']);row={'index':i,'source':origin,'song':Path(item.get('member') or item['path']).parent.name,'stage':'audit'}
@@ -229,6 +235,7 @@ def run(source,output,*,scan_only=False,group='artist',drums='keep',edits=None,b
                 w.writerow({k:("'"+v if v.startswith(('=','+','-','@','\t','\r')) else v) for k,v in row.items()})
         atomic_json(control/'latest_report.json',{'report':str(run/'report.json'),'csv':str(run/'report.csv'),'review':str(run/'library.html'),'phase':phase});state(phase)
         return results
+    except ScanStopped:state('stopped');return []
     finally:lock.release()
 def main():
     p=argparse.ArgumentParser();p.add_argument('--request',required=True);a=p.parse_args();req={}

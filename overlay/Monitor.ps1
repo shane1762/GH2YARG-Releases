@@ -6,13 +6,13 @@ Add-Type -AssemblyName System.Drawing
 $sourceApp=$PSScriptRoot
 . (Join-Path $sourceApp 'UI.ps1')
 $homeDir=Join-Path $env:LOCALAPPDATA 'GH2YARG\Monitor'
-$appDir=Join-Path $env:LOCALAPPDATA 'GH2YARG\MonitorApp-v27'
+$appDir=Join-Path $env:LOCALAPPDATA 'GH2YARG\MonitorApp-v28'
 [IO.Directory]::CreateDirectory($homeDir)|Out-Null
 $cfgPath=Join-Path $homeDir 'config.json';$statusPath=Join-Path $homeDir 'status.json'
 $startupDir=[Environment]::GetFolderPath('Startup');$shortcut=Join-Path $startupDir 'GH2YARG Monitor.lnk'
 $exe=Join-Path $appDir 'runtime\pythonw.exe';$cli=Join-Path $appDir 'runtime\python.exe';$worker=Join-Path $appDir 'monitor.py'
 $formM=New-Object Windows.Forms.Form;$formM.Icon=New-Object Drawing.Icon((Join-Path $sourceApp 'GH2YARG.ico'))
-$formM.Text='GH2YARG v2.7 | Background library monitor';$formM.Size=New-Object Drawing.Size(1010,675);$formM.MinimumSize=New-Object Drawing.Size(1010,675)
+$formM.Text='GH2YARG v2.8 | Background library monitor';$formM.Size=New-Object Drawing.Size(1010,675);$formM.MinimumSize=New-Object Drawing.Size(1010,675)
 $formM.StartPosition='CenterScreen';$formM.AutoScaleMode='Dpi';$formM.Font=New-Object Drawing.Font('Segoe UI',10);$formM.BackColor=$uiBg
 $tabsM=New-Object Windows.Forms.TabControl;$tabsM.Dock='Fill';$formM.Controls.Add($tabsM)
 $setupM=New-Object Windows.Forms.TabPage;$setupM.Text='Import settings';$setupM.BackColor=$uiBg;$setupM.AutoScroll=$true;$tabsM.TabPages.Add($setupM)
@@ -44,10 +44,11 @@ $refresh=New-Object Windows.Forms.CheckBox;$refresh.Text='Refresh YARG automatic
 $autoRepair=New-Object Windows.Forms.CheckBox;$autoRepair.Text='Auto-repair verified backup matches (YARG closed)';$autoRepair.SetBounds(20,370,490,32);$setupM.Controls.Add($autoRepair)
 $deepAudio=New-Object Windows.Forms.CheckBox;$deepAudio.Text='Deep audio checks if FFmpeg is installed';$deepAudio.SetBounds(520,370,460,32);$setupM.Controls.Add($deepAudio)
 $start=UIButton $setupM 'Save & start monitor' 20 425 210 42 $true
-$null=UILabel $setupM 'Closing this window leaves the background monitor running. Stop it before changing settings.' 245 433 720 45 10 $false $uiMuted
+$saveOnly=UIButton $setupM 'Save settings only' 240 425 210 42
+$null=UILabel $setupM 'Monitoring is optional. Save settings only leaves the monitor stopped. Sign-in startup is off unless selected.' 464 425 500 65 10 $false $uiMuted
 $monitorParent=$activityM
 $headingA=ML 'Monitor activity' 20 12 940 36;$headingA.Font=New-Object Drawing.Font('Segoe UI',20,[Drawing.FontStyle]::Bold)
-$pause=MB 'Pause / resume' 20 58 150 36;$stop=MB 'Stop monitor' 180 58 140 36;$retry=MB 'Retry failed' 330 58 120 36;$include=MB 'Queue existing' 460 58 142 36;$logs=MB 'Open logs' 612 58 126 36;$openOut=MB 'Open library' 748 58 154 36
+$pause=MB 'Pause / resume' 20 58 150 36;$stop=MB 'Stop & disable' 180 58 140 36;$retry=MB 'Retry failed' 330 58 120 36;$include=MB 'Queue existing' 460 58 142 36;$logs=MB 'Open logs' 612 58 126 36;$openOut=MB 'Open library' 748 58 154 36
 $status=ML 'Monitor stopped. Configure folders and select Save & start.' 20 110 950 30
 $counts=ML '' 20 145 950 28;$counts.Font=New-Object Drawing.Font('Segoe UI',11,[Drawing.FontStyle]::Bold)
 $active=ML '' 20 180 950 45
@@ -63,14 +64,14 @@ if(Test-Path $cfgPath){
  $default=Join-Path $env:USERPROFILE 'Downloads';if(Test-Path $default){$watch.Text=$default};if($SuggestedOutput){$out.Text=$SuggestedOutput}
 }
 function Install-Monitor {
- $marker=Join-Path $appDir 'installed-v27.ok'
+ $marker=Join-Path $appDir 'installed-v28.ok'
  if((Test-Path $marker) -and (Test-Path $exe) -and (Test-Path $worker)){return}
- if(Test-Path $appDir){throw 'Incomplete monitor installation exists. Stop the monitor and remove the incomplete MonitorApp-v27 folder under LocalAppData\GH2YARG before retrying.'}
+ if(Test-Path $appDir){throw 'Incomplete monitor installation exists. Stop the monitor and remove the incomplete MonitorApp-v28 folder under LocalAppData\GH2YARG before retrying.'}
  $staging=$appDir+'-'+[Guid]::NewGuid().ToString('N')+'.tmp';[IO.Directory]::CreateDirectory($staging)|Out-Null
  try{
   Copy-Item -Path (Join-Path $sourceApp '*') -Destination $staging -Recurse -Force
   if(!(Test-Path (Join-Path $staging 'runtime\pythonw.exe')) -or !(Test-Path (Join-Path $staging 'monitor.py'))){throw 'Bundled monitor files missing'}
-  [IO.File]::WriteAllText((Join-Path $staging 'installed-v27.ok'),'2.7')
+  [IO.File]::WriteAllText((Join-Path $staging 'installed-v28.ok'),'2.8')
   Move-Item -LiteralPath $staging -Destination $appDir
  }finally{if(Test-Path $staging){Remove-Item -LiteralPath $staging -Recurse -Force}}
 }
@@ -90,7 +91,7 @@ function Save-ShortcutM {
   $shell=New-Object -ComObject WScript.Shell;$lnk=$shell.CreateShortcut($shortcut);$lnk.TargetPath=Join-Path $PSHOME 'powershell.exe';$lnk.Arguments='-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "'+(Join-Path $appDir 'Tray.ps1')+'" -StartWorker';$lnk.WorkingDirectory=$appDir;$lnk.Description='GH2YARG library monitor (current user)';$lnk.WindowStyle=7;$lnk.IconLocation=(Join-Path $appDir 'GH2YARG.ico')+',0';$lnk.Save()
  }elseif(Test-Path $shortcut){Remove-Item -LiteralPath $shortcut -Force}
 }
-$start.Add_Click({
+function Save-MonitorM([bool]$startNow){
  try{
   if((Monitor-Running (Read-StatusM)) -or (Upgrade-BusyM)){return}
   $roots=@($watch.Lines|ForEach-Object{$_.Trim()}|Where-Object{$_})
@@ -105,14 +106,16 @@ $start.Add_Click({
   if($LASTEXITCODE -ne 0){Remove-Item -LiteralPath $tempCfg -Force;throw ('Invalid settings: '+($check -join ' '))}
   if (Test-Path -LiteralPath $cfgPath) { [IO.File]::Replace($tempCfg,$cfgPath,$null) } else { [IO.File]::Move($tempCfg,$cfgPath) }
   Save-ShortcutM
+  if(!$startNow){[Windows.Forms.MessageBox]::Show('Settings saved. Monitor remains stopped.','GH2YARG')|Out-Null;return}
   foreach($n in @('stop.request','pause.request')){$q=Join-Path $homeDir $n;if(Test-Path $q){Remove-Item -LiteralPath $q -Force}}
   $script:monitorProcess=Start-Process -FilePath $exe -ArgumentList ('"'+$worker+'" --config "'+$cfgPath+'" --clear-stop') -WorkingDirectory $appDir -WindowStyle Hidden -PassThru
   Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "'+(Join-Path $appDir 'Tray.ps1')+'"') -WindowStyle Hidden
   $status.Text='Starting background monitor...';$tabsM.SelectedTab=$activityM 
- }catch{[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Unable to start monitor')|Out-Null}
-})
+ }catch{[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Unable to save or start monitor')|Out-Null}
+}
+$start.Add_Click({Save-MonitorM $true});$saveOnly.Add_Click({Save-MonitorM $false})
 $pause.Add_Click({$p=Join-Path $homeDir 'pause.request';if(Test-Path $p){Remove-Item -LiteralPath $p -Force}else{[IO.File]::WriteAllText($p,'pause')}})
-$stop.Add_Click({[IO.File]::WriteAllText((Join-Path $homeDir 'stop.request'),'stop');$status.Text='Stopping after the active song finishes...'})
+$stop.Add_Click({try{$login.Checked=$false;Save-ShortcutM;[IO.File]::WriteAllText((Join-Path $homeDir 'stop.request'),'stop');$status.Text='Stopping after the active song finishes; sign-in startup disabled.'}catch{[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Unable to stop monitor')|Out-Null}})
 $retry.Add_Click({[IO.File]::WriteAllText((Join-Path $homeDir 'retry.request'),'retry')})
 $include.Add_Click({if([Windows.Forms.MessageBox]::Show('Queue existing downloads that were ignored on the first scan?','Import existing files',[Windows.Forms.MessageBoxButtons]::YesNo) -eq [Windows.Forms.DialogResult]::Yes){[IO.File]::WriteAllText((Join-Path $homeDir 'include.request'),'include')}})
 $logs.Add_Click({Start-Process explorer.exe -ArgumentList ('"'+$homeDir+'"')})
@@ -126,7 +129,7 @@ $gridM.Add_SelectedIndexChanged({
 $timerM=New-Object Windows.Forms.Timer;$timerM.Interval=1500
 function Update-MonitorM {
  $s=Read-StatusM;$running=Monitor-Running $s;$upgrading=Upgrade-BusyM
- foreach($ctrl in @($watch,$out,$backup,$addWatch,$browseOut,$browseBackup,$group,$drums,$interval,$settle,$initial,$login,$health,$days,$refresh,$autoRepair,$deepAudio,$start)){$ctrl.Enabled=(!$running -and !$upgrading)}
+ foreach($ctrl in @($watch,$out,$backup,$addWatch,$browseOut,$browseBackup,$group,$drums,$interval,$settle,$initial,$login,$health,$days,$refresh,$autoRepair,$deepAudio,$start,$saveOnly)){$ctrl.Enabled=(!$running -and !$upgrading)}
  foreach($ctrl in @($pause,$stop,$retry,$include)){$ctrl.Enabled=($running -and !$upgrading)}
  if($upgrading){$status.Text='Automatic monitor update in progress. Existing conversion will finish first.';return};if(!$s){return}
  if($running){$status.Text='Background monitor: '+$s.phase+' | Close this window to keep it running'}elseif($s.phase -eq 'fatal'){$status.Text='Monitor error: '+$s.message}else{$status.Text='Monitor stopped | Previous state: '+$s.phase}

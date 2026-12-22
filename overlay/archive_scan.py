@@ -73,19 +73,24 @@ def recovery_groups(paths,parents):
         if root is None:root=orphan_root(p)
         groups.setdefault(root,[]).append((row,p))
     return groups
-def discover(src,dst,cache,native_orphans=False,gh_recovery=False):
-    items=[]
+def discover(src,dst,cache,native_orphans=False,gh_recovery=False,progress=None):
+    from scan_progress import ScanStopped
+    items=[];stats={'folders':0,'files':0,'archives':0,'candidates':0}
+    def notify(stage,current,force=False):
+        if progress:progress(stage,dict(stats),current,force)
+
     def walk(root):
         loose=[];paks=[];archives=[];native=[];assets=[]
         for folder,dirs,files in os.walk(root):
+            stats['folders']+=1;notify('Searching source folders',folder)
             p=Path(folder);dirs[:]=sorted(d for d in dirs if not (p/d).resolve().is_relative_to(dst) and not (p/d).is_symlink() and not d.startswith('.gh2yarg-') and d!='_GH2YARG')
             for f in sorted(files):
-                a=p/f
+                a=p/f;stats['files']+=1;notify('Searching source folders',folder)
                 try:
                     if a.is_symlink() or getattr(a.lstat(),'st_file_attributes',0)&1024:continue
                 except OSError:continue
                 if gh_recovery and gh_asset_kind(f):assets.append((None,a))
-                if f.lower()=='song.ini':loose.append(a)
+                if f.lower()=='song.ini':loose.append(a);stats['candidates']+=1
                 elif f.lower().endswith(('_song.pak.xen','_song.pak')):paks.append(a)
                 elif native_orphans and f.lower() in ('notes.mid','notes.chart','gh2yarg_organized.json','gh2yarg_manifest.json'):native.append(a)
                 elif a.suffix.lower() in ARCHIVES:archives.append(a)
@@ -106,16 +111,18 @@ def discover(src,dst,cache,native_orphans=False,gh_recovery=False):
         if native_orphans:
             for parent in sorted({p.parent for p in native}-parents):
                 items.append({'path':str(parent/'song.ini'),'member':None,'origin':str(parent/'song.ini'),'missing_ini':True})
+        stats['candidates']=sum(not x.get('skip') and not x.get('error') for x in items)
         for a in archives:scan(a,str(a),0)
     def scan(a,origin,depth):
         start=len(items)
+        stats['archives']+=1;notify('Reading archive',origin,True)
         try:
             if depth>=5:raise ValueError('Nested archive limit (5 levels) reached')
             if a.suffix.lower()=='.sng':
                 from sng import extract
                 root=Path(tempfile.mkdtemp(dir=cache));ini=extract(a,root)
-                items.append({'path':str(ini),'member':None,'origin':origin+'::song.ini','container':'SNG'});return
-            rows=index(a)
+                items.append({'path':str(ini),'member':None,'origin':origin+'::song.ini','container':'SNG'});stats['candidates']+=1;notify('Reading archive',origin);return
+            rows=index(a);stats['files']+=len(rows);notify('Reading archive',origin)
             paths=[(r,PurePosixPath(r['path'])) for r in rows]
             parents={p.parent for r,p in paths if p.name.lower()=='song.ini'}
             groups=recovery_groups(paths,parents) if gh_recovery else {}
@@ -125,24 +132,28 @@ def discover(src,dst,cache,native_orphans=False,gh_recovery=False):
                 for root,owned in groups.items():
                     if root in parents or not any(gh_asset_kind(p.name) in ('chart','bank') for _,p in owned):continue
                     r,p=next(((r,p) for r,p in owned if gh_asset_kind(p.name)=='chart'),owned[0])
-                    items.append({'path':str(a),'member':r['path'],'origin':origin+'::'+r['path'],'gh_orphan':True,'gh_assets':descriptors(owned)})
+                    items.append({'path':str(a),'member':r['path'],'origin':origin+'::'+r['path'],'gh_orphan':True,'gh_assets':descriptors(owned)});stats['candidates']+=1
             if native_orphans:
                 for parent in sorted({p.parent for r,p in paths if p.name.lower() in ('notes.mid','notes.chart','gh2yarg_organized.json','gh2yarg_manifest.json')}-parents):
                     owns=[x for x,q in paths if q.is_relative_to(parent) and q.suffix.lower() not in ARCHIVES]
                     chart=next(p for r,p in paths if p.parent==parent and p.name.lower() in ('notes.mid','notes.chart','gh2yarg_organized.json','gh2yarg_manifest.json'))
-                    items.append({'path':str(a),'member':str(chart),'origin':origin+'::'+str(parent/'song.ini'),'members':owns,'missing_ini':True})
+                    items.append({'path':str(a),'member':str(chart),'origin':origin+'::'+str(parent/'song.ini'),'members':owns,'missing_ini':True});stats['candidates']+=1
             for r,p in paths:
+                notify('Inspecting archive entries',origin)
                 if p.name.lower()=='song.ini':
                     own=[x for x,q in paths if q.is_relative_to(p.parent) and q.suffix.lower() not in ARCHIVES and not any(other!=p.parent and other.is_relative_to(p.parent) and q.is_relative_to(other) for other in parents)]
                     item={'path':str(a),'member':r['path'],'origin':origin+'::'+r['path'],'members':own}
                     if gh_recovery:item['gh_assets']=descriptors(groups.get(p.parent,[]))
-                    items.append(item)
+                    items.append(item);stats['candidates']+=1
                 elif not gh_recovery and p.name.lower().endswith(('_song.pak.xen','_song.pak')) and not any(x in parents for x in p.parents):
                     items.append({'path':str(a),'member':None,'origin':origin+'::'+r['path'],'error':'Found chart PAK without parent song.ini','code':'MISSING_METADATA'})
                 elif p.suffix.lower() in ARCHIVES:
                     root=Path(tempfile.mkdtemp(dir=cache));extract_members(a,[r],root);scan(root.joinpath(*p.parts),origin+'::'+r['path'],depth+1)
             if len(items)==start:items.append({'path':str(a),'member':None,'origin':origin,'skip':'Archive contains no song.ini or chart PAK'})
+        except ScanStopped:raise
         except Exception as e:items.append({'path':str(a),'member':None,'origin':origin,'error':str(e),'code':'ARCHIVE_ERROR'})
     if src.is_dir():walk(src)
     else:scan(src,str(src),0)
+    stats['candidates']=sum(not x.get('skip') and not x.get('error') for x in items)
+    notify('Discovery complete',src,True)
     return items

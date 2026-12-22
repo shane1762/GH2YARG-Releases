@@ -1,4 +1,4 @@
-GH2YARG v2.7 | Windows 10/11 x64 | Offline
+GH2YARG v2.8 | Windows 10/11 x64 | Offline
 =========================================
 Double-click the executable. Python and 7-Zip are bundled; standard
 Windows PowerShell and Windows Forms required. No first-run downloads.
@@ -456,3 +456,17 @@ v2.7: Safe waiting for a busy destination library
 - OS lock files are persistent; their presence alone does not imply a busy
   library. Never remove a live lock file to force an import. Untagged legacy
   sentinel files are not automatically removed because ownership is uncertain.
+
+v2.8: Optional background monitoring and discovery progress
+- Guided setup leaves background download monitoring unchecked. Save settings
+  only configures the monitor without starting it; Start at Windows sign-in
+  remains a separate opt-in. Existing explicit sign-in settings are retained.
+- Automation > Stop & disable auto-start removes only GH2YARG's Startup
+  shortcut and requests a safe stop after active work. Start manually again
+  from Automation settings when wanted.
+- Manual import displays an animated discovery bar during destination indexing,
+  source-folder traversal, archive inspection, and conversion queue preparation.
+  Live folder, file/entry, archive and candidate counts are discovery estimates,
+  not the final conversion total. The current path and elapsed time are shown.
+- Stop safely cancels discovery at the next cooperative checkpoint; a currently
+  executing archive listing/extraction may need to finish before cancellation.

@@ -1,4 +1,4 @@
-﻿# GH2YARG v2.7 | Unified desktop workspace
+﻿# GH2YARG v2.8 | Unified desktop workspace
 param([string]$InitialPage='Overview')
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -20,7 +20,7 @@ function ConfirmUI($s,$title='Confirm'){return ([Windows.Forms.MessageBox]::Show
 function PickFolderUI($box){$d=New-Object Windows.Forms.FolderBrowserDialog;if(Test-Path -LiteralPath $box.Text -PathType Container){$d.SelectedPath=$box.Text};if($d.ShowDialog() -eq 'OK'){$box.Text=$d.SelectedPath};$d.Dispose()}
 function OpenFolderUI($p){if($p -and (Test-Path -LiteralPath $p -PathType Container)){Start-Process explorer.exe -ArgumentList ('"'+$p+'"')}else{InfoUI 'Choose an existing folder first.'}}
 function OpenFileUI($p,$missing){if($p -and (Test-Path -LiteralPath $p -PathType Leaf)){Start-Process -FilePath $p}else{InfoUI $missing}}
-$form=New-Object Windows.Forms.Form;$form.Icon=New-Object Drawing.Icon((Join-Path $root 'GH2YARG.ico'));$form.Text='GH2YARG 2.7 | Your song library';$form.StartPosition='CenterScreen';$form.Size=New-Object Drawing.Size(1180,790);$form.MinimumSize=New-Object Drawing.Size(820,650);$form.BackColor=$uiBg;$form.Font=New-Object Drawing.Font('Segoe UI',10);$form.AutoScaleMode='Dpi'
+$form=New-Object Windows.Forms.Form;$form.Icon=New-Object Drawing.Icon((Join-Path $root 'GH2YARG.ico'));$form.Text='GH2YARG 2.8 | Your song library';$form.StartPosition='CenterScreen';$form.Size=New-Object Drawing.Size(1180,790);$form.MinimumSize=New-Object Drawing.Size(820,650);$form.BackColor=$uiBg;$form.Font=New-Object Drawing.Font('Segoe UI',10);$form.AutoScaleMode='Dpi'
 $side=New-Object Windows.Forms.Panel;$side.Dock='Left';$side.Width=208;$side.BackColor=$uiNav
 $body=New-Object Windows.Forms.Panel;$body.Dock='Fill';$body.BackColor=$uiBg
 $form.Controls.Add($body);$form.Controls.Add($side)
@@ -33,7 +33,7 @@ foreach($name in $pageNames){
  $b=UIButton $side $name 12 $y 184 36;$b.TextAlign='MiddleLeft';$b.Padding=New-Object Windows.Forms.Padding(10,0,0,0);$b.FlatAppearance.BorderSize=0;$b.ForeColor=$uiWhite;$b.BackColor=$uiNav;$b.Tag=$name;$nav[$name]=$b;$y+=40
  $b.Add_Click({param($sender,$e) ShowPage ([string]$sender.Tag)})
 }
-$navFooter=UILabel $side 'v2.7  |  Offline' 18 690 180 28 10 $false ([Drawing.Color]::LightSteelBlue);$navFooter.Dock='Bottom';$navFooter.Padding=New-Object Windows.Forms.Padding(18,0,0,0)
+$navFooter=UILabel $side 'v2.8  |  Offline' 18 690 180 28 10 $false ([Drawing.Color]::LightSteelBlue);$navFooter.Dock='Bottom';$navFooter.Padding=New-Object Windows.Forms.Padding(18,0,0,0)
 function ShowPage($name){foreach($k in $pages.Keys){$pages[$k].Visible=($k -eq $name);$nav[$k].BackColor=if($k -eq $name){$uiAccent}else{$uiNav}};$pages[$name].BringToFront();$script:currentPage=$name;if($name -eq 'Notifications'){RefreshNotes};if($name -in @('Song browser','Duplicate management','Analytics')){NLEnter}}
 $script:currentPage='Overview'
 # OVERVIEW
@@ -45,7 +45,7 @@ $homeOpen=UIButton $homeLibrary 'Open folder' 654 42 200 36
 $homeImported=UIMetric $p 24 223 208 'Imported downloads';$homeHealthy=UIMetric $p 245 223 208 'Healthy songs';$homeIssues=UIMetric $p 466 223 208 'Needs attention';$homeDups=UIMetric $p 687 223 209 'Duplicate groups'
 $homeStatus=UIPanel $p 24 330 872 86
 $homeMonitor=UILabel $homeStatus 'Background monitor is stopped' 16 12 615 30 15 $true
-$homeMonitorText=UILabel $homeStatus 'Set up automatic imports when you are ready.' 16 46 620 29 10 $false $uiMuted
+$homeMonitorText=UILabel $homeStatus 'Automatic imports are off unless you start monitoring.' 16 46 620 29 10 $false $uiMuted
 $homeConfigure=UIButton $homeStatus 'Monitor settings' 654 22 200 40 $true
 $null=UILabel $p 'What would you like to do?' 24 435 860 30 15 $true
 $homeImport=UIButton $p 'Import songs' 24 476 278 59 $true
@@ -116,7 +116,7 @@ $autoPause=UIButton $autoCard 'Pause / resume' 654 77 200 38
 $autoQueued=UIMetric $p 24 261 208 'Waiting / queued';$autoImported=UIMetric $p 245 261 208 'Imported';$autoRetry=UIMetric $p 466 261 208 'Retrying';$autoFailed=UIMetric $p 687 261 209 'Failed downloads'
 $autoRetryBtn=UIButton $p 'Retry failed' 24 368 170 40
 $autoExisting=UIButton $p 'Import existing downloads' 204 368 230 40
-$autoStop=UIButton $p 'Stop monitor' 444 368 170 40
+$autoStop=UIButton $p 'Stop & disable auto-start' 444 368 264 40
 $autoLogs=UIButton $p 'Open logs' 726 368 170 40
 $null=UILabel $p 'Recent activity' 24 430 872 28 15 $true
 $autoGrid=New-Object Windows.Forms.ListView;UIStyleList $autoGrid;$autoGrid.SetBounds(24,467,872,205);$null=$autoGrid.Columns.Add('Status',110);$null=$autoGrid.Columns.Add('Download',275);$null=$autoGrid.Columns.Add('Details',475);$p.Controls.Add($autoGrid)
@@ -229,7 +229,7 @@ function LoadPreferences {
  if(!$output.Text -and $mc.output){$output.Text=[string]$mc.output};if($mc.output -or ($c -and $c.output -and $null -eq $c.setup_done)){$script:setupDone=$true}
  if(!$source.Text){$downloads=Join-Path $env:USERPROFILE 'Downloads';if(Test-Path -LiteralPath $downloads){$source.Text=$downloads}}
  UpdateImportMode
- try{if($output.Text){$ref=ReadJsonUI (Join-Path $output.Text.Trim() '_GH2YARG\latest_report.json');if($ref.report){$old=ReadJsonUI $ref.report;if($old -and !$old.scan_only -and !$old.operation -and $old.version -ne '2.7' -and ([int]$old.counts.failed+[int]$old.counts.held) -gt 0){$retryImport.Text='Retry after update'}}}}catch{}
+ try{if($output.Text){$ref=ReadJsonUI (Join-Path $output.Text.Trim() '_GH2YARG\latest_report.json');if($ref.report){$old=ReadJsonUI $ref.report;if($old -and !$old.scan_only -and !$old.operation -and $old.version -ne '2.8' -and ([int]$old.counts.failed+[int]$old.counts.held) -gt 0){$retryImport.Text='Retry after update'}}}}catch{}
 }
 function SourceValid($p){return ([IO.Directory]::Exists($p) -or ([IO.File]::Exists($p) -and [IO.Path]::GetExtension($p).ToLowerInvariant() -in @('.zip','.rar','.7z','.sng')))}
 $source.AllowDrop=$true
@@ -249,7 +249,7 @@ function ShowSetup {
  if(!$out.Text){try{$candidates=@((& $python (Join-Path $root 'catalog.py') --discover)|ConvertFrom-Json);if($candidates.Count -gt 0){$out.Text=[string]$candidates[0]}}catch{}}
  $null=UILabel $w 'Confirm the output is a song folder, not the YARG installation. You can select it in YARG afterward.' 22 231 680 42 10 $false $uiMuted
  if(!$out.Text){$out.Text=Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'GH2YARG Songs'}
- $monitorCheck=New-Object Windows.Forms.CheckBox;$monitorCheck.Text='Set up automatic background imports next';$monitorCheck.SetBounds(22,277,650,30);$monitorCheck.Checked=$true;$w.Controls.Add($monitorCheck)
+ $monitorCheck=New-Object Windows.Forms.CheckBox;$monitorCheck.Text='Set up automatic background imports (optional)';$monitorCheck.SetBounds(22,277,650,30);$monitorCheck.Checked=$false;$w.Controls.Add($monitorCheck)
  $updates=New-Object Windows.Forms.CheckBox;$updates.Text='Automatically check trusted GH2YARG GitHub releases';$updates.SetBounds(22,315,680,30);$u=ReadJsonUI (Join-Path $homeDir 'update-settings.json');$updates.Checked=if($u){[bool]($u.enabled -and $u.channel -eq 'github')}else{$true};$w.Controls.Add($updates)
  $done=UIButton $w 'Save and continue' 22 379 230 42 $true;$cancel=UIButton $w 'Skip for now' 265 379 150 42
  $pickIn.Add_Click({PickFolderUI $in});$pickOut.Add_Click({PickFolderUI $out})
@@ -293,7 +293,16 @@ $homeOpen.Add_Click({OpenFolderUI (ActualLibrary)});$homeConfigure.Add_Click({Op
 $homeCheck.Add_Click({ShowPage 'Library health';SendMonitorFlag 'health.request'})
 $homeReview.Add_Click({ShowPage 'Duplicate management'})
 $autoPause.Add_Click({$path=Join-Path $monitorDir 'pause.request';if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Force}else{SendMonitorFlag 'pause.request'}})
-$autoStop.Add_Click({if(ConfirmUI 'Stop monitoring after the current song finishes?'){SendMonitorFlag 'stop.request'}})
+$autoStop.Add_Click({
+ if(ConfirmUI 'Stop monitoring after the current song finishes and disable monitoring at Windows sign-in?'){
+  try{
+   $startup=[Environment]::GetFolderPath('Startup')
+   if($startup){$link=Join-Path $startup 'GH2YARG Monitor.lnk';if(Test-Path -LiteralPath $link){Remove-Item -LiteralPath $link -Force}}
+   if(MonitorIsRunning (ReadJsonCachedUI (Join-Path $monitorDir 'status.json'))){SendMonitorFlag 'stop.request' $false}
+   UpdateOverview
+  }catch{InfoUI ('Unable to disable monitor startup: '+$_.Exception.Message)}
+ }
+})
 $autoRetryBtn.Add_Click({SendMonitorFlag 'retry.request'})
 $autoExisting.Add_Click({if(ConfirmUI 'Queue existing downloads that were ignored on first scan?'){SendMonitorFlag 'include.request'}})
 $autoLogs.Add_Click({OpenFolderUI $monitorDir})
@@ -317,7 +326,7 @@ function UpdateOverview {
  $phase=if($running){[string]$s.phase}elseif($s.phase -eq 'fatal'){'error'}else{'stopped'}
  $homeMonitor.Text='Background monitor: '+$phase;$autoState.Text='Monitor: '+$phase
  $homeMonitor.ForeColor=if($running){$uiGood}elseif($phase -eq 'error'){$uiBad}else{if($script:dark){[Drawing.Color]::FromArgb(232,239,246)}else{$uiInk}}
- $homeMonitorText.Text=if($running){'Automatic imports are active. Closing this window is safe.'}elseif($s.message){[string]$s.message}else{'Set up automatic imports when you are ready.'}
+ $homeMonitorText.Text=if($running){'Automatic imports are active. Closing this window is safe.'}elseif($s.message){[string]$s.message}else{'Automatic imports are off unless you start monitoring.'}
  $autoPath.Text=if($cfg.watch_folders){'Watching: '+($cfg.watch_folders -join '; ')+"`r`n"+'Output: '+$cfg.output}else{'No watch folders configured.'}
  $c=$s.counts;$hc=$h.counts
  $homeImported.Text=if($s){[string][int]$c.imported}else{'-'}
@@ -325,7 +334,9 @@ function UpdateOverview {
  $homeIssues.Text=if($h){[string]([int]$hc.failed+[int]$hc.warning)}else{'-'}
  $homeDups.Text=if($h){[string][int]$h.duplicate_groups}else{'-'}
  $autoQueued.Text=[string]([int]$c.waiting+[int]$c.queued);$autoImported.Text=[string][int]$c.imported;$autoRetry.Text=[string][int]$c.retry;$autoFailed.Text=[string][int]$c.failed
- foreach($button in @($autoPause,$autoRetryBtn,$autoExisting,$autoStop)){$button.Enabled=$running}
+ foreach($button in @($autoPause,$autoRetryBtn,$autoExisting)){$button.Enabled=$running}
+ $startup=[Environment]::GetFolderPath('Startup');$startupEnabled=$false;if($startup){$startupEnabled=Test-Path -LiteralPath (Join-Path $startup 'GH2YARG Monitor.lnk')};$autoStop.Enabled=($running -or $startupEnabled)
+ $autoPath.Text += ("`r`n"+'Start at Windows sign-in: '+$(if($startupEnabled){'On'}else{'Off'}))
  $autoPause.Text=if(Test-Path -LiteralPath (Join-Path $monitorDir 'pause.request')){'Resume imports'}else{'Pause imports'}
  $healthTotal.Text=if($h){[string]([int]$hc.healthy+[int]$hc.warning+[int]$hc.failed)}else{'-'}
  $healthGood.Text=if($h){[string][int]$hc.healthy}else{'-'};$healthWarn.Text=if($h){[string][int]$hc.warning}else{'-'};$healthBad.Text=if($h){[string][int]$hc.failed}else{'-'}
@@ -335,7 +346,7 @@ function UpdateOverview {
  $available=$h -and (Test-Path -LiteralPath (Join-Path $monitorDir 'health\dashboard.html'))
  $healthDash.Enabled=[bool]($lib -and (Test-Path -LiteralPath $lib -PathType Container));foreach($button in @($homeReview,$healthReview,$healthCsv,$maintDash)){$button.Enabled=[bool]($lib -and (Test-Path -LiteralPath $lib -PathType Container))}
  $maintOpen.Enabled=Test-Path -LiteralPath $configPath
- $upgrading=$false;if($u -and $u.state -in @('checking','waiting')){try{$up=Get-Process -Id ([int]$u.pid) -ErrorAction Stop;$upgrading=$up.Path -like '*\GH2YARG\MonitorApp-v27\runtime\pythonw.exe'}catch{}};if($upgrading){foreach($button in @($autoPause,$autoRetryBtn,$autoExisting,$autoStop)){$button.Enabled=$false};$autoState.Text='Monitor update in progress'}
+ $upgrading=$false;if($u -and $u.state -in @('checking','waiting')){try{$up=Get-Process -Id ([int]$u.pid) -ErrorAction Stop;$upgrading=$up.Path -like '*\GH2YARG\MonitorApp-v28\runtime\pythonw.exe'}catch{}};if($upgrading){foreach($button in @($autoPause,$autoRetryBtn,$autoExisting,$autoStop)){$button.Enabled=$false};$autoState.Text='Monitor update in progress'}
  if($s -and [string]$s.updated -ne $script:autoStamp){
   $sel='';if($autoGrid.SelectedItems.Count){$sel=$autoGrid.SelectedItems[0].Tag.path}
   $autoGrid.BeginUpdate();$autoGrid.Items.Clear()
@@ -352,7 +363,7 @@ function SetBatchControls($running){
 }
 function ResetResults {
  $grid.Items.Clear();$script:lastSeen=@{};$script:rows.Clear();$script:logOffset=0L;$script:reportDir=$null;$report.Enabled=$false;$review.Enabled=$false
- $bar.Value=0;$bar.Maximum=100;$filter.SelectedIndex=0;$search.Text='';$detail.Text='';$rowCount.Text='0 results';$counts.Text='';$active.Text=''
+ $bar.Style='Continuous';$bar.Value=0;$bar.Maximum=100;$filter.SelectedIndex=0;$search.Text='';$detail.Text='';$rowCount.Text='0 results';$counts.Text='';$active.Text=''
 }
 function FriendlyStatus($r){
  if($r.already_in_library){return 'Already in library'}
@@ -457,7 +468,7 @@ $start.Add_Click({
   $engine=if($mode.SelectedIndex -eq 1){'organizer.py'}else{'batch_engine.py'}
   $psi=New-Object Diagnostics.ProcessStartInfo;$psi.FileName=$python;$psi.Arguments='"'+(Join-Path $root $engine)+'" --request "'+$req+'"';$psi.WorkingDirectory=$root;$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
   $script:proc=[Diagnostics.Process]::Start($psi);SetBatchControls $true
-  $state.Text='Scanning library...';$state.ForeColor=if($script:dark){[Drawing.Color]::FromArgb(232,239,246)}else{$uiInk};ShowPage 'Import results'
+  $script:scanStart=[DateTime]::UtcNow;$bar.Style='Marquee';$bar.MarqueeAnimationSpeed=25;$state.Text='Preparing discovery...';$state.ForeColor=if($script:dark){[Drawing.Color]::FromArgb(232,239,246)}else{$uiInk};ShowPage 'Import results'
  }catch{InfoUI $_.Exception.Message 'Unable to start'}
 })
 $stop.Add_Click({if($script:stopFile){[IO.File]::WriteAllText($script:stopFile,'stop');$stop.Enabled=$false;$state.Text='Stopping after active songs finish...'}})
@@ -466,9 +477,18 @@ function UpdateBatch {
  $s=ReadJsonUI $script:statusFile
  if($s){
   if($s.report){$script:reportDir=$s.report;$report.Enabled=$true}
-  if($s.phase -eq 'fatal'){$state.Text='Unable to continue: '+$s.message;$state.ForeColor=$uiBad}
-  elseif($s.phase -eq 'waiting_lock'){$state.Text=('Waiting for the library | {0}s' -f [int]$s.elapsed);$state.ForeColor=[Drawing.Color]::DarkGoldenrod;$active.Text='Another operation is using this library. Import will resume automatically; Stop safely cancels the wait.'}
+  if($s.phase -eq 'fatal'){$bar.Style='Continuous';$state.Text='Unable to continue: '+$s.message;$state.ForeColor=$uiBad}
+  elseif($s.phase -eq 'waiting_lock'){$bar.Style='Marquee';$bar.MarqueeAnimationSpeed=25;$state.Text=('Waiting for the library | {0}s' -f [int]$s.elapsed);$state.ForeColor=[Drawing.Color]::DarkGoldenrod;$active.Text='Another operation is using this library. Import will resume automatically; Stop safely cancels the wait.'}
+  elseif($s.phase -eq 'scanning'){
+   $bar.Style='Marquee';$bar.MarqueeAnimationSpeed=25
+   $elapsed=if($script:scanStart){[int]([DateTime]::UtcNow-$script:scanStart).TotalSeconds}else{[int]$s.elapsed}
+   $stage=if($s.scan.stage){[string]$s.scan.stage}else{'Searching folders and archives'}
+   $state.Text=('{0} | {1}s elapsed' -f $stage,$elapsed);$state.ForeColor=if($script:dark){[Drawing.Color]::FromArgb(232,239,246)}else{$uiInk}
+   $counts.Text=('Folders {0:N0}   Files / entries {1:N0}   Archives {2:N0}   Candidates {3:N0}' -f [int]$s.scan.folders,[int]$s.scan.files,[int]$s.scan.archives,[int]$s.scan.candidates)
+   $active.Text=if($s.scan.current){'Inspecting: '+[string]$s.scan.current}else{'Discovering songs before conversion starts.'}
+  }
   else{
+   $bar.Style='Continuous'
    if($s.phase -in @('scanning','running')){$state.ForeColor=if($script:dark){[Drawing.Color]::FromArgb(232,239,246)}else{$uiInk}}
    $total=[Math]::Max(1,[int]$s.total);$bar.Maximum=$total;$bar.Value=[Math]::Min($total,[int]$s.done)
    $eta=if($null -ne $s.eta){' | Est. '+[int]$s.eta+' seconds remaining'}else{''}
@@ -480,7 +500,7 @@ function UpdateBatch {
   }
  }
  if($script:proc.HasExited){
-  AddRows
+  $bar.Style='Continuous';AddRows
   if($script:reportDir){
    $final=ReadJsonUI (Join-Path $script:reportDir 'report.json')
    if($final -and $final.results){
