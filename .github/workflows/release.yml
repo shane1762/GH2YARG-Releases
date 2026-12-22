@@ -2,7 +2,7 @@ name: GH2YARG signed release
 on:
   push:
     branches: [main]
-    paths: ['release-version.txt']
+    paths: ['release-version.txt', '.github/workflows/release.yml', 'prepare-signing-key.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -64,6 +64,7 @@ jobs:
           trap 'rm -f "$KEY"' EXIT
           printf '%s\n' "$SIGNING_KEY" > "$KEY"
           unset SIGNING_KEY
+          python3 prepare-signing-key.py "$KEY"
           VERSION=$(tr -d '\r\n' < release-version.txt)
           python3 payload/sign_release.py "dist/GH2YARG_v$VERSION.release.json" "$KEY"
           PYTHONPATH=payload python3 verify-package.py "$VERSION"
