@@ -7,7 +7,7 @@ from batch_engine import atomic_json
 
 class Upgrade(unittest.TestCase):
     def setUp(self):
-        self.t=tempfile.TemporaryDirectory();self.addCleanup(self.t.cleanup);self.base=Path(self.t.name);self.home=self.base/'Monitor';self.home.mkdir();self.old=self.base/'MonitorApp-v21';self.target=self.base/'MonitorApp-v22';self.status={'pid':1,'version':'1.3','phase':'importing'};atomic_json(self.home/'status.json',self.status)
+        self.t=tempfile.TemporaryDirectory();self.addCleanup(self.t.cleanup);self.base=Path(self.t.name);self.home=self.base/'Monitor';self.home.mkdir();self.old=self.base/'MonitorApp-v22';self.target=self.base/'MonitorApp-v23';self.status={'pid':1,'version':'1.3','phase':'importing'};atomic_json(self.home/'status.json',self.status)
         self.images={1:self.old/'runtime/pythonw.exe'};self.current=True;self.time=0;self.starts=[];self.sleep_calls=0
     def image(self,pid):return self.images.get(pid)
     def busy(self,home):return self.current
@@ -15,7 +15,7 @@ class Upgrade(unittest.TestCase):
         self.time+=n;self.sleep_calls+=1
         if self.sleep_calls==4:self.current=False;self.images.pop(1,None)
     def start(self,app,home):
-        self.starts.append(app);self.assertFalse(self.current);(home/'stop.request').unlink(missing_ok=True);self.current=True;self.images[2]=app/'runtime/pythonw.exe';atomic_json(home/'status.json',{'pid':2,'version':'2.2','phase':'monitoring'});return SimpleNamespace(pid=2,poll=lambda:None)
+        self.starts.append(app);self.assertFalse(self.current);(home/'stop.request').unlink(missing_ok=True);self.current=True;self.images[2]=app/'runtime/pythonw.exe';atomic_json(home/'status.json',{'pid':2,'version':'2.3','phase':'monitoring'});return SimpleNamespace(pid=2,poll=lambda:None)
     def handover(self,**kw):
         args=dict(image=self.image,busy=self.busy,start=self.start,sleep=self.sleep,clock=lambda:self.time,timeout=10);args.update(kw);return handover(self.base,self.home,self.target,**args)
     def test_wait_and_preserve_pause(self):

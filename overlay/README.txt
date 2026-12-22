@@ -387,3 +387,18 @@ files and genuinely unavailable files remain unresolved. Source files are never
 changed. Import results / report.json lists missing slots, source paths, hashes,
 repairs and rejected donor reasons. Automatic monitor recovers within each
 stable folder/archive snapshot; use a batch import for cross-package recovery.
+
+Version 2.3: adds bounded CHNK-compressed PAK reading, additional QB string
+record types, and independent recovery of readable practice/lyric rows when
+another row is corrupt. Unreadable authored lyric data still requires review.
+The original FSB4 route remains the first choice. The fallback supports
+MPEG Layer III FSB3/FSB4 full sample headers, explicitly named multiple
+samples, mono/stereo frames, and validated zero alignment padding. A bank 3
+identified as backing-only may omit optional crowd audio; crowd-only or
+unidentified bank 3 audio is held for review without inventing missing audio.
+Other codecs, split PAK/PAB layouts, FSB5, and unknown chart formats remain
+unsupported; error details are retained for further work.
+Technical format references (implementation is standalone):
+https://github.com/vgmstream/vgmstream/blob/master/src/meta/fsb.c
+https://github.com/AddyMills/Addys-Guitar-Hero-Toolkit/blob/main/pak_extract/pak_definitions.py
+https://github.com/AddyMills/Addys-Guitar-Hero-Toolkit/blob/main/pak_extract/PAKExtract.py

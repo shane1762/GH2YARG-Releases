@@ -44,7 +44,7 @@ def read_midi(path):
     assert pos==len(raw)
     return ppq,tracks
 
-def check_song(folder):
+def check_song(folder,audio_names=None):
     ppq,tracks=read_midi(folder/'notes.mid')
     required={'TEMPO','PART GUITAR','PART BASS','PART DRUMS','PART VOCALS','EVENTS'}
     assert required<=tracks.keys()
@@ -71,7 +71,14 @@ def check_song(folder):
     if missing or orphans or outside:report['warnings'].append('Some vocal events do not pair exactly or lie outside phrases; inspect in-game.')
     cfg=configparser.ConfigParser();cfg.read(folder/'song.ini',encoding='utf-8')
     assert cfg.has_section('song')
-    for name in ['drums_1','drums_2','drums_3','drums_4','guitar','bass','vocals','song','crowd']:
+    standard=['drums_1','drums_2','drums_3','drums_4','guitar','bass','vocals','song','crowd']
+    if audio_names is None and (folder/'gh2yarg_manifest.json').is_file():
+        try:
+            manifest=json.loads((folder/'gh2yarg_manifest.json').read_text(encoding='utf-8'))
+            if manifest.get('audio_layout')=='backing_only' and set(manifest.get('audio_sha256',{}))==set(standard[:-1]):audio_names=tuple(standard[:-1])
+        except (OSError,ValueError,TypeError):pass
+    if audio_names is not None and not set(standard[:7])<=set(audio_names):raise ValueError('Required instrument stem missing')
+    for name in ([k for k in standard+['bank3_unassigned'] if k in audio_names] if audio_names is not None else standard):
         raw=(folder/(name+'.mp3')).read_bytes()
         from audio_formats import inspect_mp3
         report['audio'][name]={**inspect_mp3(raw),'sha256':hashlib.sha256(raw).hexdigest()}

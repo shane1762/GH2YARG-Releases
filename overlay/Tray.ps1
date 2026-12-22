@@ -1,11 +1,11 @@
-﻿# GH2YARG v2.2 persistent notification-area controls.
+﻿# GH2YARG v2.3 persistent notification-area controls.
 param([switch]$StartWorker)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $root=$PSScriptRoot;$homeDir=Join-Path $env:LOCALAPPDATA 'GH2YARG\Monitor'
 $exe=Join-Path $root 'runtime\pythonw.exe';$worker=Join-Path $root 'monitor.py';$config=Join-Path $homeDir 'config.json';$statusPath=Join-Path $homeDir 'status.json'
-$mutex=New-Object Threading.Mutex($false,'Local\GH2YARG-Tray-v22')
+$mutex=New-Object Threading.Mutex($false,'Local\GH2YARG-Tray-v23')
 try{$owned=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
 if(!$owned){$mutex.Dispose();exit}
 function Flag($name){[IO.File]::WriteAllText((Join-Path $homeDir $name),'1')}

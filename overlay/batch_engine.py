@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from gh2yarg import convert_song, source_metadata, select_chart
-VERSION='2.2'
+VERSION='2.3'
 from process_lock import OutputLock
 from selection import load_plan
 from library_review import write_review
@@ -75,7 +75,8 @@ def verify_existing(folder,fp):
   m=json.loads((folder/'gh2yarg_manifest.json').read_text(encoding='utf-8'))
   if m['source_fingerprint']!=fp:return False
   expected={'notes.mid':m['midi_sha256'],'song.ini':m['ini_sha256'],**{k+'.mp3':v for k,v in m['audio_sha256'].items()}}
-  if set(m['audio_sha256'])!={'drums_1','drums_2','drums_3','drums_4','guitar','bass','vocals','song','crowd'}:return False
+  full={'drums_1','drums_2','drums_3','drums_4','guitar','bass','vocals','song','crowd'}
+  if set(m['audio_sha256'])!=full and not (m.get('audio_layout')=='backing_only' and set(m['audio_sha256'])==full-{'crowd'}):return False
   return all((folder/k).is_file() and sha(folder/k)==v for k,v in expected.items())
  except (OSError,ValueError,KeyError,TypeError):return False
 def title_key(artist,title):

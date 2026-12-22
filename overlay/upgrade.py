@@ -4,9 +4,9 @@ from pathlib import Path
 from batch_engine import atomic_json
 from process_lock import ProcessLock,BusyError
 ROOT=Path(__file__).resolve().parent
-VERSION='2.2'
-APP='MonitorApp-v22'
-OLD=re.compile(r'MonitorApp-v(?:08|09|10|11|12|13|14|15|16|17|18|19|20|21)$',re.I)
+VERSION='2.3'
+APP='MonitorApp-v23'
+OLD=re.compile(r'MonitorApp-v(?:08|09|10|11|12|13|14|15|16|17|18|19|20|21|22)$',re.I)
 
 def read(path):
     try:return json.loads(Path(path).read_text(encoding='utf-8-sig'))
@@ -14,14 +14,14 @@ def read(path):
 
 def stage(source,base):
     target=base/APP
-    if (target/'installed-v22.ok').is_file() and (target/'upgrade.py').is_file() and (target/'runtime/pythonw.exe').is_file():return target
-    if target.exists():raise RuntimeError('Incomplete v2.2 monitor installation; see upgrade log.')
+    if (target/'installed-v23.ok').is_file() and (target/'upgrade.py').is_file() and (target/'runtime/pythonw.exe').is_file():return target
+    if target.exists():raise RuntimeError('Incomplete v2.3 monitor installation; see upgrade log.')
     tmp=base/(APP+'-'+uuid.uuid4().hex+'.tmp')
     try:
         shutil.copytree(source,tmp,ignore=shutil.ignore_patterns('__pycache__'))
         for name in ('runtime/python.exe','runtime/pythonw.exe','monitor.py','Tray.ps1','upgrade.py'):
             if not (tmp/name).is_file():raise RuntimeError('Missing '+name)
-        (tmp/'installed-v22.ok').write_text(VERSION);tmp.rename(target)
+        (tmp/'installed-v23.ok').write_text(VERSION);tmp.rename(target)
     finally:
         if tmp.exists():shutil.rmtree(tmp,ignore_errors=True)
     return target
@@ -118,7 +118,7 @@ def schedule(base,source=ROOT):
     if os.name!='nt':return
     base=Path(base);home=base/'Monitor'
     if not (home/'config.json').is_file() or not any(p.is_dir() and OLD.fullmatch(p.name) for p in base.glob('MonitorApp-v*')):return
-    if read(home/'upgrade.json').get('state') in ('upgraded','already-current','already-stopped','stopped-by-user') and (base/APP/'installed-v22.ok').is_file():
+    if read(home/'upgrade.json').get('state') in ('upgraded','already-current','already-stopped','stopped-by-user') and (base/APP/'installed-v23.ok').is_file():
         # Retry if an old worker was started from an old shortcut later.
         if not OLD.fullmatch((worker_app(read(home/'status.json'),base) or Path('none')).name):return
     try:

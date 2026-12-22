@@ -8,8 +8,26 @@ def u32(b,p): return struct.unpack_from('>I',b,p)[0]
 def ints(b,p,n):
     if n>len(b)//4 or p<0 or p+4*n>len(b): raise ValueError('Invalid QB array bounds')
     return list(struct.unpack_from('>'+str(n)+'I',b,p))
+def unpack_chnk(raw,limit=256*1024**2):
+    """Bounded big-endian CHNK/raw-DEFLATE container."""
+    data=bytearray();pos=0
+    while True:
+        if raw[pos:pos+4]!=b'CHNK' or pos+28>len(raw):raise ValueError('Invalid CHNK header')
+        h,n,nxt,_,size,offset=ints(raw,pos+4,6)
+        if h<28 or n==0 or pos+h+n>len(raw) or size==0 or size>limit-len(data) or offset!=len(data):
+            raise ValueError('Invalid CHNK bounds or decompressed size')
+        d=zlib.decompressobj(-15)
+        try:chunk=d.decompress(raw[pos+h:pos+h+n],size+1)
+        except zlib.error as e:raise ValueError('Invalid CHNK DEFLATE data') from e
+        if len(chunk)!=size or not d.eof or d.unused_data or d.unconsumed_tail:raise ValueError('CHNK decompressed length mismatch')
+        data.extend(chunk)
+        if nxt==0xffffffff:return bytes(data)
+        if nxt<h+n or pos+nxt>=len(raw):raise ValueError('Invalid next CHNK offset')
+        pos+=nxt
 def pak_entries(p):
-    b=p.read_bytes(); result={}
+    b=p.read_bytes()
+    if b.startswith(b'CHNK'):b=unpack_chnk(b)
+    result={}
     for off in range(0,min(len(b),0x100000),32):
         typ,rel,size,_,name,base,_,flags=ints(b,off,8)
         if typ==0x2cb3ef3b: return result
@@ -37,18 +55,37 @@ class QB:
         p=u32(self.b,p+4);out=[]
         while p:
             typ,key,value,nxt=ints(self.b,p,4)
-            if typ==0x10100:out.append(value)
-            elif typ==0x11c00:out.append(self.qs[value])
-            elif typ==0x10400:
+            if typ in (0x10100,0x00810000):out.append(value)
+            elif typ in (0x11a00,0x11c00,0x009a0000,0x009c0000):out.append(self.qs[value])
+            elif typ in (0x10400,0x00840000):
                 end=value
                 while end+2<=len(self.b) and self.b[end:end+2]!=b'\0\0':end+=2
                 out.append(self.b[value:end].decode('utf-16-be'))
-            elif typ==0x10300:
+            elif typ in (0x10300,0x00830000):
                 end=self.b.index(0,value);out.append(self.b[value:end].decode('latin1'))
             else:raise ValueError(f'Unsupported struct type {typ:#x}')
             if nxt and nxt<=p:raise ValueError('Cyclic QB struct')
             p=nxt
         return out
+    def text_rows(self,s):
+        """Salvage independently verified text records, never invent missing labels."""
+        signature=struct.pack('>II',0x200c00,qbkey(self.name+'_'+s))
+        p=self.b.find(signature)
+        while p!=-1 and p%4:p=self.b.find(signature,p+1)
+        if p<0:return [],0
+        a=u32(self.b,p+12);typ,n=ints(self.b,a,2)
+        if typ==0x10000 or not n:return [],0
+        if typ!=0x10a00:raise ValueError('Unsupported text record array')
+        offsets=ints(self.b,a+8 if n==1 else u32(self.b,a+8),n)
+        rows=[];bad=0
+        for off in offsets:
+            try:
+                fields=self.record(off)
+                if len(fields)!=2 or not isinstance(fields[0],int) or not isinstance(fields[1],str):
+                    raise ValueError('Invalid text row shape')
+                rows.append(tuple(fields))
+            except (ValueError,KeyError,TypeError,IndexError,UnicodeError):bad+=1
+        return rows,bad
     def get(self,s,required=True):
         signature=struct.pack('>II',0x200c00,qbkey(self.name+'_'+s))
         p=self.b.find(signature)
@@ -68,7 +105,10 @@ def read_qb(p,checksum):
         qs=qs or entries.get(qbkey(f'songs/{name}.mid.qs.en'),b'')
         strings={}
         for table in [v for v in entries.values() if v.startswith((b'\xff\xfe',b'\xfe\xff'))]:
-            for line in table.decode('utf-16').splitlines():
+            try:lines=table.decode('utf-16').splitlines()
+            except UnicodeError:lines=table.decode('utf-16',errors='replace').splitlines()
+            for line in lines:
+                if '\ufffd' in line:continue
                 m=re.match(r'^([0-9a-fA-F]{8})\s+"(.*)"$',line)
                 if m:strings[int(m[1],16)]=m[2]
         return QB(b,name,strings)
@@ -152,7 +192,12 @@ def convert_chart(q,out,recover_partial=False):
         lyrics={t:s.replace('\\L','') for t,s in q.get('lyrics',bool(vox))}
     except (ValueError,KeyError,TypeError,AttributeError) as e:
         if not recover_partial:raise
-        lyrics={};stats.setdefault('review_reasons',[]).append('Unreadable authored lyric data: '+str(e))
+        lyrics={}
+        try:
+            rows,bad=q.text_rows('lyrics')
+            lyrics={t:s.replace('\\L','') for t,s in rows}
+        except (ValueError,KeyError,AttributeError,TypeError):bad=0
+        stats.setdefault('review_reasons',[]).append('Unreadable authored lyric data: '+str(e)+f'; retained {len(lyrics)} readable lyric events')
     if recover_partial and vox and not lyrics:
         stats.setdefault('review_reasons',[]).append('No usable authored lyric text')
     # Older charts can have lyric events a few milliseconds away from their note.
@@ -198,9 +243,13 @@ def convert_chart(q,out,recover_partial=False):
     tracks.append(track(ev,'PART VOCALS'))
     stats['VOCALS']={'pitched_notes':len(pitched),'talkies':talkies,'glides':glides,'lyrics':len(ordered),'phrases':phrase_count,'octave_shift':shift,'lyric_onsets_aligned':len(adjustments),'max_lyric_alignment_ms':max(adjustments,default=0),'source_pitch_range':[min(pitched),max(pitched)] if pitched else []}
     events=[]
-    try:sections=q.get('guitar_markers',False)
-    except (ValueError,KeyError) as e:
-        sections=[];stats.setdefault('chart_warnings',[]).append('Optional practice section labels unavailable: '+str(e))
+    try:
+        sections=q.get('guitar_markers',False)
+        if any(len(row)!=2 or not isinstance(row[0],int) or not isinstance(row[1],str) for row in sections):raise ValueError('Invalid practice section row')
+    except (ValueError,KeyError,TypeError) as e:
+        try:sections,bad=q.text_rows('guitar_markers')
+        except (ValueError,KeyError,AttributeError,TypeError):sections=[];bad=0
+        stats.setdefault('chart_warnings',[]).append('Optional practice section labels unavailable: '+str(e)+f'; retained {len(sections)} readable labels')
     for t,s in sections:
         s=s.replace('\\L','').replace('\\u[m]','')
         if 'ENDOFSONG' in s.upper():continue
@@ -226,16 +275,16 @@ def bank_key(name):
     return bytes(key)
 def clear_bank(p):
     b=p.read_bytes()
-    if b[:4]==b'FSB4':return b
+    if b[:4] in (b'FSB3',b'FSB4'):return b
     k=bank_key(p.name.split('.')[0])
     if not k:raise ValueError('Empty bank key')
     rev=b.translate(REVERSE); repeated=(k*(len(b)//len(k)+1))[:len(b)]
     d=(int.from_bytes(rev,'little')^int.from_bytes(repeated,'little')).to_bytes(len(b),'little')
-    if d[:4]!=b'FSB4':raise ValueError('Unsupported bank encryption or filename '+p.name)
+    if d[:4] not in (b'FSB3',b'FSB4'):raise ValueError('Unsupported bank encryption or filename '+p.name)
     return d
-def extract_bank(p,names,out,warnings=None):
+def _legacy_bank(p,d,names,out,warnings=None):
     from audio_formats import split_interleaved, inspect_mp3
-    d=clear_bank(p)
+    if d[:4]!=b'FSB4':raise ValueError('Not a legacy FSB4 bank')
     if len(d)<128:raise ValueError(f'{p.name}: truncated FSB4 header')
     count,hsize,dsize=struct.unpack_from('<III',d,4)
     if count!=1 or hsize!=80:raise ValueError(f'{p.name}: unsupported FSB4 sample table count={count}, header={hsize}')
@@ -252,6 +301,17 @@ def extract_bank(p,names,out,warnings=None):
         (out/(name+'.mp3')).write_bytes(raw)
     if max(durations)-min(durations)>0.001:raise ValueError(f'{p.name}: unequal stem durations')
     return durations[0]
+
+def extract_bank(p,names,out,warnings=None):
+    d=clear_bank(p)
+    try:return _legacy_bank(p,d,names,out,warnings)
+    except ValueError as original:
+        from fsb_variants import recover_bank
+        try:streams,info=recover_bank(d,names)
+        except ValueError as e:raise ValueError(str(original)+'; expanded MPEG route: '+str(e)) from e
+        for name,stream in streams.items():(out/(name+'.mp3')).write_bytes(stream)
+        if warnings is not None:warnings.append(p.name+': '+info['warning'])
+        return info
 
 def select_chart(files,key):
     """Prefer an exact checksum filename; never silently select differing alternates."""
@@ -337,7 +397,11 @@ def convert_song(ini,out_root,*,destination=None,fingerprint=None,stage_notify=N
             banks=[x for x in ini.parent.rglob('*') if x.name.lower() in (checksum+'_'+k+'.fsb.xen','a'+checksum+'_'+k+'.fsb.xen')]
             if len(banks)!=1:raise ValueError('Expected one bank '+k)
             dur=extract_bank(banks[0],names,stage,warnings)
-            audio.update({name:dur for name in names})
+            if isinstance(dur,dict):
+                audio.update(dur['durations'])
+                if dur.get('review_reason'):stats.setdefault('review_reasons',[]).append(dur['review_reason'])
+                if k=='3' and set(dur['durations'])=={'song'}:warnings.append('Source bank contains backing audio only; optional crowd stem omitted.')
+            else:audio.update({name:dur for name in names})
         if max(audio.values())-min(audio.values())>0.05 or stats['last_chart_ms']/1000>min(audio.values())+0.1:
             message=f'Chart/audio duration mismatch: chart={stats["last_chart_ms"]/1000:.3f}s; stems={audio}'
             if hold_dir is None:raise ValueError(message)
@@ -354,12 +418,12 @@ def convert_song(ini,out_root,*,destination=None,fingerprint=None,stage_notify=N
         (stage/'conversion_report.json').write_text(json.dumps(stats,indent=2),encoding='utf-8')
         if stage_notify:stage_notify('validation')
         from validate import check_song, compare_source
-        validation=check_song(stage)
+        validation=check_song(stage,audio_names=tuple(audio))
         validation['source_timing']=compare_source(q,stage/'notes.mid',recover_partial=recover_partial)
         validation['warnings'].extend(warnings)
         (stage/'validation_report.json').write_text(json.dumps(validation,indent=2),encoding='utf-8')
         if fingerprint:
-            (stage/'gh2yarg_manifest.json').write_text(json.dumps({'schema':1,'source_fingerprint':fingerprint,'midi_sha256':hashlib.sha256((stage/'notes.mid').read_bytes()).hexdigest(),'ini_sha256':hashlib.sha256((stage/'song.ini').read_bytes()).hexdigest(),'audio_sha256':{k:v['sha256'] for k,v in validation['audio'].items()}},indent=2),encoding='utf-8')
+            (stage/'gh2yarg_manifest.json').write_text(json.dumps({'schema':1,'source_fingerprint':fingerprint,'midi_sha256':hashlib.sha256((stage/'notes.mid').read_bytes()).hexdigest(),'ini_sha256':hashlib.sha256((stage/'song.ini').read_bytes()).hexdigest(),'audio_sha256':{k:v['sha256'] for k,v in validation['audio'].items()},**({'audio_layout':'backing_only'} if set(audio)=={'drums_1','drums_2','drums_3','drums_4','guitar','bass','vocals','song'} else {})},indent=2),encoding='utf-8')
         missing=[i for i in ('GUITAR','BASS','DRUMS') if not any(validation['tracks'][i]['gems'].values())]
         if not validation['tracks']['VOCALS']['notes']:missing.append('VOCALS')
         reasons=list(stats.get('review_reasons',[]))
