@@ -1,4 +1,4 @@
-﻿# GH2YARG v2.8 | Unified desktop workspace
+﻿# GH2YARG v2.9 | Unified desktop workspace
 param([string]$InitialPage='Overview')
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -20,7 +20,7 @@ function ConfirmUI($s,$title='Confirm'){return ([Windows.Forms.MessageBox]::Show
 function PickFolderUI($box){$d=New-Object Windows.Forms.FolderBrowserDialog;if(Test-Path -LiteralPath $box.Text -PathType Container){$d.SelectedPath=$box.Text};if($d.ShowDialog() -eq 'OK'){$box.Text=$d.SelectedPath};$d.Dispose()}
 function OpenFolderUI($p){if($p -and (Test-Path -LiteralPath $p -PathType Container)){Start-Process explorer.exe -ArgumentList ('"'+$p+'"')}else{InfoUI 'Choose an existing folder first.'}}
 function OpenFileUI($p,$missing){if($p -and (Test-Path -LiteralPath $p -PathType Leaf)){Start-Process -FilePath $p}else{InfoUI $missing}}
-$form=New-Object Windows.Forms.Form;$form.Icon=New-Object Drawing.Icon((Join-Path $root 'GH2YARG.ico'));$form.Text='GH2YARG 2.8 | Your song library';$form.StartPosition='CenterScreen';$form.Size=New-Object Drawing.Size(1180,790);$form.MinimumSize=New-Object Drawing.Size(820,650);$form.BackColor=$uiBg;$form.Font=New-Object Drawing.Font('Segoe UI',10);$form.AutoScaleMode='Dpi'
+$form=New-Object Windows.Forms.Form;$form.Icon=New-Object Drawing.Icon((Join-Path $root 'GH2YARG.ico'));$form.Text='GH2YARG 2.9 | Your song library';$form.StartPosition='CenterScreen';$form.Size=New-Object Drawing.Size(1180,790);$form.MinimumSize=New-Object Drawing.Size(820,650);$form.BackColor=$uiBg;$form.Font=New-Object Drawing.Font('Segoe UI',10);$form.AutoScaleMode='Dpi'
 $side=New-Object Windows.Forms.Panel;$side.Dock='Left';$side.Width=208;$side.BackColor=$uiNav
 $body=New-Object Windows.Forms.Panel;$body.Dock='Fill';$body.BackColor=$uiBg
 $form.Controls.Add($body);$form.Controls.Add($side)
@@ -33,7 +33,7 @@ foreach($name in $pageNames){
  $b=UIButton $side $name 12 $y 184 36;$b.TextAlign='MiddleLeft';$b.Padding=New-Object Windows.Forms.Padding(10,0,0,0);$b.FlatAppearance.BorderSize=0;$b.ForeColor=$uiWhite;$b.BackColor=$uiNav;$b.Tag=$name;$nav[$name]=$b;$y+=40
  $b.Add_Click({param($sender,$e) ShowPage ([string]$sender.Tag)})
 }
-$navFooter=UILabel $side 'v2.8  |  Offline' 18 690 180 28 10 $false ([Drawing.Color]::LightSteelBlue);$navFooter.Dock='Bottom';$navFooter.Padding=New-Object Windows.Forms.Padding(18,0,0,0)
+$navFooter=UILabel $side 'v2.9  |  Offline' 18 690 180 28 10 $false ([Drawing.Color]::LightSteelBlue);$navFooter.Dock='Bottom';$navFooter.Padding=New-Object Windows.Forms.Padding(18,0,0,0)
 function ShowPage($name){foreach($k in $pages.Keys){$pages[$k].Visible=($k -eq $name);$nav[$k].BackColor=if($k -eq $name){$uiAccent}else{$uiNav}};$pages[$name].BringToFront();$script:currentPage=$name;if($name -eq 'Notifications'){RefreshNotes};if($name -in @('Song browser','Duplicate management','Analytics')){NLEnter}}
 $script:currentPage='Overview'
 # OVERVIEW
@@ -229,7 +229,7 @@ function LoadPreferences {
  if(!$output.Text -and $mc.output){$output.Text=[string]$mc.output};if($mc.output -or ($c -and $c.output -and $null -eq $c.setup_done)){$script:setupDone=$true}
  if(!$source.Text){$downloads=Join-Path $env:USERPROFILE 'Downloads';if(Test-Path -LiteralPath $downloads){$source.Text=$downloads}}
  UpdateImportMode
- try{if($output.Text){$ref=ReadJsonUI (Join-Path $output.Text.Trim() '_GH2YARG\latest_report.json');if($ref.report){$old=ReadJsonUI $ref.report;if($old -and !$old.scan_only -and !$old.operation -and $old.version -ne '2.8' -and ([int]$old.counts.failed+[int]$old.counts.held) -gt 0){$retryImport.Text='Retry after update'}}}}catch{}
+ try{if($output.Text){$ref=ReadJsonUI (Join-Path $output.Text.Trim() '_GH2YARG\latest_report.json');if($ref.report){$old=ReadJsonUI $ref.report;if($old -and !$old.scan_only -and !$old.operation -and $old.version -ne '2.9' -and ([int]$old.counts.failed+[int]$old.counts.held) -gt 0){$retryImport.Text='Retry after update'}}}}catch{}
 }
 function SourceValid($p){return ([IO.Directory]::Exists($p) -or ([IO.File]::Exists($p) -and [IO.Path]::GetExtension($p).ToLowerInvariant() -in @('.zip','.rar','.7z','.sng')))}
 $source.AllowDrop=$true
@@ -346,7 +346,7 @@ function UpdateOverview {
  $available=$h -and (Test-Path -LiteralPath (Join-Path $monitorDir 'health\dashboard.html'))
  $healthDash.Enabled=[bool]($lib -and (Test-Path -LiteralPath $lib -PathType Container));foreach($button in @($homeReview,$healthReview,$healthCsv,$maintDash)){$button.Enabled=[bool]($lib -and (Test-Path -LiteralPath $lib -PathType Container))}
  $maintOpen.Enabled=Test-Path -LiteralPath $configPath
- $upgrading=$false;if($u -and $u.state -in @('checking','waiting')){try{$up=Get-Process -Id ([int]$u.pid) -ErrorAction Stop;$upgrading=$up.Path -like '*\GH2YARG\MonitorApp-v28\runtime\pythonw.exe'}catch{}};if($upgrading){foreach($button in @($autoPause,$autoRetryBtn,$autoExisting,$autoStop)){$button.Enabled=$false};$autoState.Text='Monitor update in progress'}
+ $upgrading=$false;if($u -and $u.state -in @('checking','waiting')){try{$up=Get-Process -Id ([int]$u.pid) -ErrorAction Stop;$upgrading=$up.Path -like '*\GH2YARG\MonitorApp-v29\runtime\pythonw.exe'}catch{}};if($upgrading){foreach($button in @($autoPause,$autoRetryBtn,$autoExisting,$autoStop)){$button.Enabled=$false};$autoState.Text='Monitor update in progress'}
  if($s -and [string]$s.updated -ne $script:autoStamp){
   $sel='';if($autoGrid.SelectedItems.Count){$sel=$autoGrid.SelectedItems[0].Tag.path}
   $autoGrid.BeginUpdate();$autoGrid.Items.Clear()
@@ -496,13 +496,21 @@ function UpdateBatch {
    $c=$s.counts;$ok=[int]$c.converted+[int]$c.organized+[int]$c.repaired+[int]$c.scanned
    $counts.Text=('Successful {0}    Warnings {1}    Duplicates {2}    Failed {3}    Skipped / excluded {4}    Held {5}' -f $ok,[int]$c.warning,[int]$c.duplicate,[int]$c.failed,([int]$c.skipped+[int]$c.excluded),[int]$c.held)
    $active.Text=($s.active.PSObject.Properties|ForEach-Object{$_.Value.song+' - '+$_.Value.stage}) -join '; '
+   if($s.phase -eq 'finalizing'){
+    $bar.Style='Marquee';$bar.MarqueeAnimationSpeed=25;$stop.Enabled=$false
+    $state.Text=('Finalizing | {0:N0} of {1:N0} songs processed' -f [int]$s.done,[int]$s.total)
+    $state.ForeColor=if($script:dark){[Drawing.Color]::FromArgb(232,239,246)}else{$uiInk}
+    $step=if($s.final.stage){[string]$s.final.stage}else{'Saving reports'}
+    if($s.final.total){$step+=' ('+[int]$s.final.done+' / '+[int]$s.final.total+')'}elseif($s.final.done){$step+=' ('+[int]$s.final.done+')'}
+    $active.Text=$step+$(if($s.final.current){': '+[string]$s.final.current})+'. Completed songs are saved; finishing the report.'
+   }
    AddRows
   }
  }
  if($script:proc.HasExited){
   $bar.Style='Continuous';AddRows
   if($script:reportDir){
-   $final=ReadJsonUI (Join-Path $script:reportDir 'report.json')
+   $final=ReadJsonUI (Join-Path $script:reportDir 'results_ui.json');if(!$final){$final=ReadJsonUI (Join-Path $script:reportDir 'report.json')}
    if($final -and $final.results){
     $script:rows.Clear();$finalRows=@($final.results);[array]::Reverse($finalRows)
     foreach($r in $finalRows){$script:rows.Add($r)};RenderResults
@@ -516,13 +524,14 @@ function UpdateBatch {
    elseif([int]$s.counts.held -gt 0){$state.Text='Finished. '+[int]$s.counts.held+' songs held for review.';$state.ForeColor=[Drawing.Color]::DarkGoldenrod}
    else{$state.Text='Finished. '+[int]$s.done+' songs inspected. Review the results.';$state.ForeColor=$uiGood}
   }
-  $active.Text='';SetBatchControls $false
+  $active.Text=if($s.final.warnings){$s.final.warnings -join '; '}else{''};SetBatchControls $false
   if($script:reportDir -and (Test-Path -LiteralPath (Join-Path $script:reportDir 'report.json'))){$review.Enabled=$true}
   $script:proc.Dispose();$script:proc=$null
  }
 }
-$form.Add_FormClosing({param($sender,$e) if($script:ccJob){$e.Cancel=$true;InfoUI 'Wait for the backup or maintenance operation to finish.';return};if($script:nlQueryProc){$e.Cancel=$true;$script:nlQueryPending=$null;return};if($script:nlProc){$e.Cancel=$true;if($script:nlKind -in @('quick','duplicates','all','pending')){NLStop}else{InfoUI 'Wait for the library operation to finish.'};return};if($script:proc -and !$script:proc.HasExited){$e.Cancel=$true;[IO.File]::WriteAllText($script:stopFile,'stop');ShowPage 'Import results';$state.Text='Stopping after active songs finish. Close again once complete.';$stop.Enabled=$false}else{SavePreferences}})
+$form.Add_FormClosing({param($sender,$e) if($script:ccJob){$e.Cancel=$true;InfoUI 'Wait for the backup or maintenance operation to finish.';return};if($script:nlQueryProc){$e.Cancel=$true;$script:nlQueryPending=$null;return};if($script:nlProc){$e.Cancel=$true;if($script:nlKind -in @('quick','duplicates','all','pending')){NLStop}else{InfoUI 'Wait for the library operation to finish.'};return};if($script:proc -and !$script:proc.HasExited){$e.Cancel=$true;if((ReadJsonUI $script:statusFile).phase -eq 'finalizing'){InfoUI 'Songs have been processed. Please wait while the final reports are saved.';return};[IO.File]::WriteAllText($script:stopFile,'stop');ShowPage 'Import results';$state.Text='Stopping after active songs finish. Close again once complete.';$stop.Enabled=$false}else{SavePreferences}})
 $timer=New-Object Windows.Forms.Timer;$timer.Interval=1200;$timer.Add_Tick({try{UpdateBatch;UpdateOverview;NLPoll;NLAutoRefresh;CCTick}catch{}})
 LoadPreferences;SetUITheme $form $script:dark;if(!$pages.ContainsKey($InitialPage)){$InitialPage='Overview'};ShowPage $InitialPage;try{UpdateOverview}catch{}
 $form.Add_Shown({if($env:GH2YARG_READY_FILE){try{[IO.File]::WriteAllText($env:GH2YARG_READY_FILE,'ready')}catch{}};if(!$script:setupDone){ShowSetup}})
 $queryTimer=New-Object Windows.Forms.Timer;$queryTimer.Interval=120;$queryTimer.Add_Tick({try{NLQueryTick}catch{}});$queryTimer.Start();$timer.Start();[void]$form.ShowDialog();$timer.Stop();$timer.Dispose();$queryTimer.Stop();$queryTimer.Dispose();NLPreviewStop;$script:nlPreviewTimer.Dispose();NLClearArt;$form.Dispose();try{Remove-Item -LiteralPath $script:nlSession -Recurse -Force}catch{}
+

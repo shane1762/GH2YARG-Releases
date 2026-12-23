@@ -189,10 +189,11 @@ class Index:
                 if row['verified'] and signature(p)==sig:return row['profile']
         except Exception:pass
         return None
-    def matches(self,k):
+    def matches(self,k,exclude=()):
         if not k:return []
+        excluded={Path(p) for p in exclude}
         with self.lock:
-            return [(p,pr) for p in self.entries.get(k,[]) if (pr:=self.verify(p,k)) is not None]
+            return [(p,pr) for p in self.entries.get(k,[]) if p not in excluded and (pr:=self.verify(p,k)) is not None]
     def match(self,k):
         matches=self.matches(k);return matches[0] if matches else (None,None)
     def stored_archives(self,k):
@@ -233,3 +234,4 @@ def incoming_chart(item):
                 extract_members(p,rows,Path(t));return partial_gh_profile(Path(t).joinpath(*safe_path(item['member']).parts),item.get('origin',str(p)),'Chart-only duplicate comparison; audio not inspected')
         return partial_gh_profile(p,str(p),'Chart-only duplicate comparison; audio not inspected')
     except Exception:return None
+

@@ -1,4 +1,4 @@
-GH2YARG v2.8 | Windows 10/11 x64 | Offline
+GH2YARG v2.9 | Windows 10/11 x64 | Offline
 =========================================
 Double-click the executable. Python and 7-Zip are bundled; standard
 Windows PowerShell and Windows Forms required. No first-run downloads.
@@ -470,3 +470,10 @@ v2.8: Optional background monitoring and discovery progress
   not the final conversion total. The current path and elapsed time are shown.
 - Stop safely cancels discovery at the next cooperative checkpoint; a currently
   executing archive listing/extraction may need to finish before cancellation.
+
+
+v2.9: Faster import finalization
+- Song results are saved before optional duplicate review generation.
+- Finalizing status shows the current stage instead of a misleading 0-second conversion ETA.
+- Already-profiled folders are not rehashed for the import duplicate report.
+- Optional report errors are recorded without losing conversion results.

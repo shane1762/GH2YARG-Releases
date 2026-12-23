@@ -8,7 +8,7 @@ from song_audit import audit,metadata,sha,expected_hashes,AUDIO_EXT
 from midi_tools import transform
 from duplicates import profile,report as duplicate_report
 from library_review import write_review
-VERSION='2.8'
+VERSION='2.9'
 from process_lock import OutputLock,wait_output_lock,BusyError
 FIELDS={'artist','album','genre','year','charter','icon','name'}
 def validate_options(group,drums,edits):
@@ -127,8 +127,8 @@ def run(source,output,*,scan_only=False,group='artist',drums='keep',edits=None,b
     stop=Path(stop_path) if stop_path else run/'stop.request'
     status_file.parent.mkdir(parents=True,exist_ok=True)
     results=[];active={};total=0
-    def state(phase):
-        atomic_json(status_file,{'version':VERSION,'phase':phase,'total':total,'done':len(results),'counts':dict(Counter(x['status'] for x in results)),'active':active,'report':str(run),'eta':None})
+    def state(phase,final=None):
+        atomic_json(status_file,{'version':VERSION,'phase':phase,'total':total,'done':len(results),'counts':dict(Counter(x['status'] for x in results)),'active':active,'report':str(run),'eta':None,'final':final})
     def record(r):
         results.append(r)
         with (run/'events.jsonl').open('a',encoding='utf-8') as f:f.write(json.dumps(r,ensure_ascii=False)+'\n')
@@ -226,14 +226,29 @@ def run(source,output,*,scan_only=False,group='artist',drums='keep',edits=None,b
                 finally:active.pop(str(i),None);record(row)
         phase='stopped' if stop.exists() and len(results)<total else 'finished'
         doc={'version':VERSION,'source':str(src),'output':str(dst),'scan_only':scan_only,'operation':'organize','phase':phase,'total':total,'counts':dict(Counter(x['status'] for x in results)),'results':results}
-        atomic_json(run/'report.json',doc)
-        groups=duplicate_report(results,dst,run,scan_existing=library_index is None);write_review(run,doc,groups)
+        clock=[0,'']
+        def final_progress(stage,done=0,total_steps=None,current=''):
+            now=time.monotonic()
+            if stage!=clock[1] or now-clock[0]>=.8:
+                clock[:]=[now,stage];state('finalizing',dict(stage=stage,done=done,total=total_steps,current=current))
+        final_progress('Writing conversion reports')
+        atomic_json(run/'report.json',dict(doc,phase='finalizing'))
+        warnings=[]
+        try:
+            groups=duplicate_report(results,dst,run,scan_existing=library_index is None,progress=final_progress)
+            final_progress('Building library review');write_review(run,doc,groups)
+        except Exception as e:warnings.append('Optional duplicate/review report: '+str(e))
+        final_progress('Writing conversion CSV')
         with (run/'report.csv').open('w',encoding='utf-8-sig',newline='') as f:
             keys=['song','status','code','source','output','planned_output','reason','repairs','warnings','metadata_changes','drums'];w=csv.DictWriter(f,keys,extrasaction='ignore');w.writeheader()
             for r in results:
                 row={k:json.dumps(r[k],ensure_ascii=False) if isinstance(r.get(k),(list,dict)) else str(r.get(k,'')) for k in keys}
                 w.writerow({k:("'"+v if v.startswith(('=','+','-','@','\t','\r')) else v) for k,v in row.items()})
-        atomic_json(control/'latest_report.json',{'report':str(run/'report.json'),'csv':str(run/'report.csv'),'review':str(run/'library.html'),'phase':phase});state(phase)
+        if warnings:doc['report_warnings']=warnings
+        final_progress('Publishing final reports')
+        atomic_json(run/'report.json',doc)
+        atomic_json(run/'results_ui.json',{'results':[{k:v for k,v in r.items() if k not in ('profile','existing_profile','traceback')} for r in results]})
+        atomic_json(control/'latest_report.json',{'report':str(run/'report.json'),'csv':str(run/'report.csv'),'review':str(run/'library.html'),'phase':phase});state(phase,dict(warnings=warnings))
         return results
     except ScanStopped:state('stopped');return []
     finally:lock.release()
@@ -248,3 +263,4 @@ def main():
         if req.get('status_path'):atomic_json(Path(req['status_path']),{'phase':'fatal','message':str(e)})
         return 2
 if __name__=='__main__':raise SystemExit(main())
+

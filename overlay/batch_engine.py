@@ -5,13 +5,13 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from gh2yarg import convert_song, source_metadata, select_chart, chart_companion
-VERSION='2.8'
+VERSION='2.9'
 from process_lock import OutputLock,wait_output_lock,BusyError
 from selection import load_plan
 from library_review import write_review
 from quality import partial_gh_profile
 from archive_scan import ARCHIVES, discover as discover_archives, extract_members, safe_path
-from duplicates import profile, report as duplicate_report
+from duplicates import profile, report as duplicate_report, indexed_profiles
 from dlc_recovery import Index as RecoveryIndex, RecoveryFailure, identity
 CONTROL='_GH2YARG'
 ERROR_HELP={
@@ -235,9 +235,9 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
   try:
    m=json.loads((f/'gh2yarg_manifest.json').read_text(encoding='utf-8'));outputs.setdefault(m['source_fingerprint'],[]).append(f)
   except Exception:pass
- def status(phase='running'):
+ def status(phase='running',final=None):
   counts=dict(Counter(r['status'] for r in results));done=len(results);elapsed=time.monotonic()-started
-  atomic_json(status_path,dict(version=VERSION,phase=phase,total=total,done=done,counts=counts,active=dict(active),elapsed=round(elapsed,1),eta=round(elapsed/done*max(0,total-done),1) if done else None,report=str(run),stop_path=str(stop_path),last=results[-1] if results else None))
+  atomic_json(status_path,dict(version=VERSION,phase=phase,total=total,done=done,counts=counts,active=dict(active),elapsed=round(elapsed,1),eta=round(elapsed/done*max(0,total-done),1) if done else None,report=str(run),stop_path=str(stop_path),last={k:v for k,v in results[-1].items() if k not in ('profile','existing_profile','traceback')} if results else None,final=final))
  def record(r):
   results.append(r)
   if r['source'] in preferred_events:preferred_results[r['source']]=r;preferred_events[r['source']].set()
@@ -448,19 +448,24 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
     fill()
   # All completed songs are committed. Pending songs are rediscovered on next run.
   phase='stopped' if stop_path.exists() and len(results)<total else 'finished'
+  final_clock=[0,'']
+  def final_progress(stage,done=0,total_steps=None,current=''):
+   now=time.monotonic()
+   if stage!=final_clock[1] or now-final_clock[0]>=.8:
+    final_clock[:]=[now,stage];status('finalizing',dict(stage=stage,done=done,total=total_steps,current=current))
+  final_progress('Saving conversion results')
   # A complete version later in the batch wins over a held alternate.
-  for r in results:
+  for i,r in enumerate(results,1):
    if not scan_only and r['status'] in ('held','failed') and r.get('title_key'):
+    final_progress('Reconciling held or failed songs',i,len(results),r['song'])
     match,pr=gh_match(preflight,tuple(r['title_key']),r.get('chart_date'))
-    if match and not replace_incomplete:r.update(status='excluded',reason='Same artist and song title already in library; source unchanged'+('; review archive retained' if r.get('held_path') else ''),output=str(match),already_in_library=True,existing_comparison=differences(pr))
+    if match and not replace_incomplete:r.update(status='excluded',reason='Same artist and song title already in library; source unchanged'+('; review archive retained' if r.get('held_path') else ''),output=str(match),already_in_library=True,existing_comparison=differences(pr),existing_profile=pr)
   results.sort(key=lambda r:r['status']=='held')
   # Final JSON is authoritative after reconciliation.
-  groups=duplicate_report(results,dst,run,scan_existing=scan_only,existing_profiles=[p for k in {tuple(r['title_key']) for r in results if r.get('title_key')} for _,p in preflight.matches(k)] if preflight else [])
   doc={'version':VERSION,'scan_only':scan_only,'source':str(src),'output':str(dst),'total':total,'completed':len(results),'phase':phase,'counts':dict(Counter(r['status'] for r in results)),'results':results,'preflight':{'cache_hits':preflight.hits,'cache_misses':preflight.misses,'already_in_library':sum(bool(r.get('already_in_library')) for r in results)} if preflight else {}}
   if retry_targets is not None:doc.update(retry_of=str(Path(retry_report).resolve()),retry_missing=missing_retry)
-  atomic_json(run/'report.json',doc)
-  write_review(run,doc,groups)
-  status(phase)
+  atomic_json(run/'report.json',dict(doc,phase='finalizing'))
+  final_progress('Writing conversion CSV')
   with (run/'report.csv').open('w',encoding='utf-8-sig',newline='') as f:
    fields=['index','song','status','code','stage','reason','action','source','output','held_path','seconds','warnings','coverage','missing_instruments','missing_difficulties','quality_issues','recovery_missing','recovery_repairs']
    w=csv.DictWriter(f,fields,extrasaction='ignore');w.writeheader()
@@ -468,14 +473,32 @@ def batch(src,dst,workers=0,status_path=None,stop_path=None,scan_only=False,plan
     q=r.get('profile',{}).get('quality',{})
     row={**r,'warnings':' | '.join(r.get('warnings',[])),'coverage':q.get('coverage_slots'),'missing_instruments':', '.join(q.get('missing_instruments',[])+q.get('empty_instruments',[])),'missing_difficulties':', '.join(q.get('missing_difficulties',[])),'quality_issues':' | '.join(q.get('technical_issues',[])),'recovery_missing':', '.join(r.get('recovery',{}).get('missing',[])),'recovery_repairs':' | '.join(r.get('recovery',{}).get('repairs',[]))}
     w.writerow({k:(chr(39)+v if isinstance(v,str) and v.startswith(('=','+','-','@','\t','\r')) else v) for k,v in row.items()})
+  report_warnings=[]
+  try:
+   final_progress('Checking alternate versions')
+   groups=duplicate_report(results,dst,run,scan_existing=scan_only,existing_profiles=indexed_profiles(results,preflight,final_progress),progress=final_progress)
+   final_progress('Building library review')
+   write_review(run,doc,groups)
+  except Exception as e:
+   report_warnings.append('Optional duplicate/review report: '+str(e))
+  final_progress('Cleaning temporary archive files')
+  try:cache.cleanup()
+  except OSError as e:report_warnings.append('Temporary file cleanup: '+str(e))
+  final_progress('Publishing final reports')
+  if report_warnings:doc['report_warnings']=report_warnings
+  atomic_json(run/'report.json',doc)
+  atomic_json(run/'results_ui.json',{'results':[{k:v for k,v in r.items() if k not in ('profile','existing_profile','traceback')} for r in results]})
   atomic_json(control/'latest_report.json',{'report':str(run/'report.json'),'csv':str(run/'report.csv'),'phase':phase,'review':str(run/'library.html')})
+  status(phase,dict(warnings=report_warnings))
   return results
  except ScanStopped:
   status('stopped');return []
  finally:
   if 'preflight' in locals() and preflight:preflight.close()
   lock.release()
-  if 'cache' in locals():cache.cleanup()
+  if 'cache' in locals():
+   try:cache.cleanup()
+   except OSError:pass
 def main():
  p=argparse.ArgumentParser();p.add_argument('source',nargs='?');p.add_argument('output',nargs='?');p.add_argument('--workers',type=int,default=0);p.add_argument('--request');p.add_argument('--scan-only',action='store_true');p.add_argument('--plan');p.add_argument('--retry-report');p.add_argument('--replace-incomplete',action='store_true');a=p.parse_args()
  try:
@@ -491,3 +514,4 @@ def main():
    except Exception:pass
   return 2
 if __name__=='__main__':raise SystemExit(main())
+

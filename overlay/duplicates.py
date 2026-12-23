@@ -1,6 +1,6 @@
 """Title groups and content-aware chart/audio variant reporting."""
 from manifest_audio import audio_files
-import configparser, hashlib, json, re, unicodedata, csv
+import configparser, hashlib, json, re, unicodedata, csv, os
 from pathlib import Path
 from quality import assess, chart_inventory, recommend
 def hashfile(p):
@@ -88,7 +88,25 @@ def compare(a,b):
         for key,label,threshold in [('duration_seconds','duration',.1),('leading_silence_ms','leading silence',50),('trailing_silence_ms','trailing silence',50),('peak_dbfs','peak dBFS',1),('rms_dbfs','RMS dBFS',1),('near_full_scale_sample_pct','near-full-scale sample %',.01)]:
             if isinstance(x.get(key),(int,float)) and isinstance(y.get(key),(int,float)) and abs(x[key]-y[key])>=threshold:d.append(f"{stem} {label}: {x[key]} vs {y[key]}")
     return d
-def report(results,dst,run,scan_existing=True,existing_profiles=()):
+def indexed_profiles(results,index,progress=None):
+    """Reuse profiles computed by workers; verify only unrepresented candidates."""
+    seen=set();keys=set()
+    for r in results:
+        if r.get('title_key'):keys.add(tuple(r['title_key']))
+        p=r.get('profile')
+        if p and p.get('folder'):seen.add(p['folder'])
+    # Excluded rows may already carry a verified profile.
+    for r in results:
+        p=r.get('existing_profile')
+        if p and p.get('folder') and p['folder'] not in seen:
+            seen.add(p['folder']);yield p
+    if index is not None:
+        for i,k in enumerate(sorted(keys),1):
+            if progress:progress('Checking alternate versions',i,len(keys),' | '.join(k))
+            for _,p in index.matches(k,exclude=seen):
+                seen.add(p['folder']);yield p
+
+def report(results,dst,run,scan_existing=True,existing_profiles=(),progress=None,relevant_only=False):
     groups={}
     seen=set()
     for r in results:
@@ -99,12 +117,25 @@ def report(results,dst,run,scan_existing=True,existing_profiles=()):
     for p in existing_profiles:
         if p.get('folder') not in seen:
             groups.setdefault(p['key'],[]).append({'source':p['folder'],'status':'existing',**p});seen.add(p['folder'])
-    for f in (sorted({p.parent for p in dst.rglob('song.ini') if '_GH2YARG' not in p.relative_to(dst).parts and not p.is_symlink()}) if scan_existing else []):
-        if f.is_dir() and str(f) not in seen and (f/'song.ini').is_file():
-            try:p=profile(f);groups.setdefault(p['key'],[]).append({'source':str(f),'status':'existing',**p})
+    if scan_existing:
+        inspected=0
+        for base,dirs,files in os.walk(dst,followlinks=False):
+            f=Path(base)
+            dirs[:]=sorted(d for d in dirs if d.casefold()!='_gh2yarg' and not (f/d).is_symlink())
+            inspected+=1
+            if progress:progress('Inspecting destination folders',inspected,None,str(f))
+            if 'song.ini' not in files or str(f) in seen or (f/'song.ini').is_symlink():continue
+            try:
+                if relevant_only:
+                    c=configparser.ConfigParser(interpolation=None,strict=False)
+                    c.read(f/'song.ini',encoding='utf-8-sig');sec=c['song']
+                    k=norm(sec.get('artist','Unknown'))+'|'+norm(sec.get('name',f.name))
+                    if k not in groups:continue
+                p=profile(f);groups.setdefault(p['key'],[]).append({'source':str(f),'status':'existing',**p})
             except Exception:pass
     out=[]
-    for variants in groups.values():
+    for i,variants in enumerate(groups.values(),1):
+        if progress:progress('Comparing song versions',i,len(groups),variants[0].get('title',''))
         if len(variants)<2:continue
         variants.sort(key=lambda x:(x['source'].casefold(),x['status']))
         base=variants[0]
@@ -125,6 +156,7 @@ def report(results,dst,run,scan_existing=True,existing_profiles=()):
             others=[i for i in candidates if i!=winner and (fam!='unknown' or identical(variants[winner],variants[i]))]
             if others:auto.append({'preferred':winner,'alternates':others})
         out.append({'auto_choices':auto,'artist':base['artist'],'title':base['title'],'variants':variants,'recommended':recommend(variants),'recommend_gh':recommend(variants,'gh'),'recommend_rb':recommend(variants,'rb')})
+    if progress:progress('Writing duplicate reports',0,None,'')
     (run/'duplicates.json').write_text(json.dumps(out,ensure_ascii=False,indent=2),encoding='utf-8')
     with (run/'duplicates.csv').open('w',newline='',encoding='utf-8-sig') as f:
         w=csv.writer(f);w.writerow(['Artist','Title','Status','Source','Folder','Drum layout','Source game','Chart format','Audio stems','Coverage slots / 13','Missing/empty instruments','Missing difficulties','Integrity','Recommended','Differences from first version'])
@@ -134,3 +166,4 @@ def report(results,dst,run,scan_existing=True,existing_profiles=()):
                 row=[g['artist'],g['title'],v['status'],v['source'],v['folder'],v['drum_layout'],v['source_game'],v['chart_format'],', '.join(v['audio']),str(q['coverage_slots'] if q['coverage_slots'] is not None else 'unknown'),', '.join(q['missing_instruments']+q['empty_instruments']),', '.join(q['missing_difficulties']),q['integrity'],'yes' if i==g['recommended'] else 'no','; '.join(v['differences_from_first']) or 'Reference / same content']
                 w.writerow(["'"+x if x.startswith(('=','+','-','@','\t','\r')) else x for x in row])
     return out
+
